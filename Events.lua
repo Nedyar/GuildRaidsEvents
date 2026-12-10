@@ -151,6 +151,9 @@ local lists    -- { [calendar event ID] = list }: the newest list read of each (
 
 function Events.Invalidate()
     cache, deleted, lists = nil, nil, nil
+    if ns.Teams then
+        ns.Teams.Invalidate()
+    end
 end
 
 -- The sign-up lists read in the game's calendar (cs), the newest of each
@@ -207,9 +210,16 @@ Events.FIELDS = FIELDS
 
 -- An event's moderators, { [GUID] = true }: every record's namings of it
 -- (mo), replayed in the order they were made, each counting only if its
--- maker was the organizer or a moderator by then.
+-- maker was the organizer or a moderator by then. An event of a team's
+-- starts with the team's leaders and moderators, as named by its
+-- organizer before anything else (so any naming made since counts over
+-- it).
 local function Moderators(event, guild)
     local namings = {}
+    local team = event.tq and ns.Teams.Get(event.tq)
+    for guid in pairs(team and team.l or {}) do
+        namings[#namings + 1] = { by = event.owner, target = guid, on = true, at = 0 }
+    end
     for guid, record in pairs(guild.members) do
         for target, naming in pairs(record.mo and record.mo[event.key] or {}) do
             namings[#namings + 1] = { by = guid, target = target, on = naming.on, at = naming.at }
@@ -299,7 +309,8 @@ local function Build()
         if not ns.Roster.ready or roster[guid] then
             for _, base in ipairs(record.ev or {}) do
                 local key = guid .. "/" .. base.id
-                local event = { key = key, id = base.id, owner = guid, by = guid, ci = base.ci or 0 }
+                local event = { key = key, id = base.id, owner = guid, by = guid, ci = base.ci or 0,
+                    tq = record.et and record.et[base.id] }
                 for _, field in ipairs(FIELDS) do
                     event[field] = base[field]
                 end
@@ -686,13 +697,17 @@ local function MakeNext(record, base, at)
     nextEvent.lk, nextEvent.nx, nextEvent.x = nil, nil, nil
     base.nx = true
     table.insert(record.ev, nextEvent)
+    -- The same team's.
+    if record.et and record.et[base.id] then
+        record.et[nextEvent.id] = record.et[base.id]
+    end
     SignUpOrganizer(record, ns.playerGUID .. "/" .. nextEvent.id, at)
 end
 
 -- Creates an event organized by the player (a weekly one with next week's).
 -- id: its own ID, for one made in the game's calendar the player takes in
--- (Events.CalendarMadeID); a new one if nil. Returns its key, or nil and
--- why ("invalid").
+-- (Events.CalendarMadeID); a new one if nil. fields.tq: the team it is
+-- for (Teams.lua), if any. Returns its key, or nil and why ("invalid").
 function Events.Create(fields, id)
     local record = Own()
     if not record then
@@ -705,6 +720,10 @@ function Events.Create(fields, id)
     end
     event.id, event.ci = id or NewID(record), 0
     table.insert(record.ev, event)
+    if fields.tq and ns.Teams.Get(fields.tq) then
+        record.et = record.et or {}
+        record.et[event.id] = fields.tq
+    end
     local key = ns.playerGUID .. "/" .. event.id
     SignUpOrganizer(record, key, event.at)
     if event.wk then
@@ -766,9 +785,16 @@ local function RemoveOwn(record, key)
     if not index then
         return false
     end
+    local id = record.ev[index].id
     table.remove(record.ev, index)
     if #record.ev == 0 then
         record.ev = nil
+    end
+    if record.et then
+        record.et[id] = nil
+        if not next(record.et) then
+            record.et = nil
+        end
     end
     for _, field in ipairs({ "su", "ms", "xs", "mo", "ra" }) do
         if record[field] then
@@ -999,6 +1025,20 @@ function Events.Tidy()
     end
     if record.ev and #record.ev == 0 then
         record.ev = nil
+    end
+    -- The teams of events no longer in the record.
+    local ids = {}
+    for _, base in ipairs(record.ev or {}) do
+        ids[base.id] = true
+    end
+    for id in pairs(record.et or {}) do
+        if not ids[id] then
+            record.et[id] = nil
+            changed = true
+        end
+    end
+    if record.et and not next(record.et) then
+        record.et = nil
     end
     Events.Invalidate()
     local all, deletedEvents = Events.All(), Events.Deleted()

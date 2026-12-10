@@ -803,8 +803,8 @@ local function Listed(listPage, wanted)
         end
     end
 end
-H.check(#page.SubTabs.Tabs == 2 and page.SubTabs.Tabs[2]:GetText() == "Last week",
-    "two subtabs, upcoming and last week: a deleted event is gone, with no subtab of its own")
+H.check(#page.SubTabs.Tabs == 3 and page.SubTabs.Tabs[2]:GetText() == "Last week" and page.SubTabs.Tabs[3]:GetText() == "Teams",
+    "subtabs upcoming, last week and teams: a deleted event is gone, with no subtab of its own")
 H.Click(memberPage.SubTabs.Tabs[1])
 H.check(Listed(memberPage, scholo.key) ~= nil, "an event in the member's list")
 ns.EventView.Open(scholo.key)
@@ -896,6 +896,184 @@ end
 H.eq(makerStatus, member.ns.Events.STANDBY, "and the addon shows it at once")
 member.ns.EventView.Close()
 Errors("an event made in the calendar")
+
+H.section("UI: teams")
+local Teams = ns.Teams
+-- A team's names in one role and part, as frames of its list.
+local function TeamNames(teamView, role, bench)
+    local column = teamView.Columns[role]
+    local part = bench and column.Bench or column.Starters
+    local frames = {}
+    for _, element in ipairs(part.ScrollBox._provider and part.ScrollBox._provider.elements or {}) do
+        local frame = H.NewObject(teamView._client, "Button")
+        part.ScrollBox._view.init(frame, element)
+        frames[#frames + 1] = frame
+    end
+    return frames
+end
+local function TeamName(teamView, guid)
+    for role = 1, 3 do
+        for _, bench in ipairs({ false, true }) do
+            for _, frame in ipairs(TeamNames(teamView, role, bench)) do
+                if frame.guid == guid then
+                    return frame, role, bench
+                end
+            end
+        end
+    end
+end
+-- The cursor over one part of one column (none: nil).
+local function OverPart(teamView, wantedRole, wantedBench)
+    for role, column in ipairs(teamView.Columns) do
+        column.Starters.IsMouseOver = function()
+            return role == wantedRole and not wantedBench
+        end
+        column.Bench.IsMouseOver = function()
+            return role == wantedRole and wantedBench == true
+        end
+    end
+end
+H.Click(tab)
+H.Click(page.SubTabs.Tabs[3])
+local teamsView = page.Teams
+H.check(teamsView:IsShown() and not page.List:IsShown(), "the Teams subtab shows the teams in place of the list")
+H.check(page.NewTeam:IsShown() and not page.New:IsShown(), "under them, New team, for an officer")
+H.Click(Tab(member))
+H.Click(memberPage.SubTabs.Tabs[3])
+local memberTeams = memberPage.Teams
+H.check(not memberPage.NewTeam:IsShown() and memberTeams.NoTeams:IsShown(), "a member makes none, and there are none yet")
+H.Click(page.NewTeam)
+local teamSettings = ns.TeamsView.Settings()
+local teamID = ns.TeamsView.Selected()
+H.check(teamID ~= nil and teamSettings:IsShown() and teamSettings.Name:GetText() == "New team",
+    "New team makes one, and opens its settings to name it")
+teamSettings.Name:SetText("Thursday team")
+for _, check in ipairs(teamSettings.Days) do
+    if check.weekday == 5 or check.weekday == 1 then
+        check:SetChecked(true)
+        check._scripts.OnClick(check)
+    end
+end
+H.MenuEntry(H.MenuOf(teamSettings.Hour), "21").setSelected()
+H.MenuEntry(H.MenuOf(teamSettings.Minute), "30").setSelected()
+H.MenuEntry(H.MenuOf(teamSettings.AddRaid), "Zul'Gurub").callback()
+H.check(teamSettings.Raids[1]:IsShown() and teamSettings.Raids[1].Name:GetText() == "Zul'Gurub", "a raid added")
+teamSettings.Raids[1].Damage:SetText("15")
+H.Click(teamSettings.Save)
+world:RunFor(1)
+local team = Teams.Get(teamID)
+H.check(not teamSettings:IsShown() and team.n == "Thursday team" and Teams.RaidsOn(team, 5) and Teams.RaidsOn(team, 1)
+    and not Teams.RaidsOn(team, 2) and team.h == 21 and team.mi == 30, "saved: its name, days and hour")
+H.check(team.r[836] and team.r[836].t == 2 and team.r[836].h == 3 and team.r[836].d == 15, "and its raid with its places")
+H.check(teamsView.Title:GetText() == "Thursday team" and teamsView.Info:GetText():find("21:30", 1, true)
+    and teamsView.Info:GetText():find("Zul'Gurub (2/3/15)", 1, true), "shown with them")
+teamsView.Add:SetText("Nobody Here")
+teamsView.Add._scripts.OnEnterPressed(teamsView.Add)
+H.eq(teamsView.AddError:GetText(), "No guild member is called Nobody Here.", "a name nobody has")
+teamsView.Add:SetText("member name")
+teamsView.Add._scripts.OnEnterPressed(teamsView.Add)
+team = Teams.Get(teamID)
+H.check(team.m[member.guid] and team.m[member.guid].ro == 3 and not team.m[member.guid].s,
+    "a member added by name, as a starter dealing damage")
+world:RunFor(1)
+local memberName, memberRole, memberBench = TeamName(teamsView, member.guid)
+H.check(memberName ~= nil and memberRole == 3 and memberBench == false, "in the damage column's starters")
+OverPart(teamsView, 2, true)
+memberName._scripts.OnDragStart(memberName)
+memberName._scripts.OnDragStop(memberName)
+team = Teams.Get(teamID)
+H.check(team.m[member.guid].ro == 2 and team.m[member.guid].s, "dragged onto the healers' bench: a healer on the bench")
+OverPart(teamsView, nil)
+world:RunFor(1)
+memberName = TeamName(teamsView, member.guid)
+organizer.contextMenu = nil
+H.Click(memberName, "RightButton")
+H.MenuEntry(organizer.contextMenu, "Team leader").setSelected()
+H.eq(Teams.Get(teamID).l[member.guid], Teams.LEADER, "its menu makes them a leader")
+world:RunFor(30)
+H.check(member.ns.Teams.Get(teamID) ~= nil and member.ns.Teams.Get(teamID).l[member.guid] == Teams.LEADER,
+    "every member sees the team")
+member.ns.TeamsView.Select(teamID)
+H.check(memberTeams.Settings:IsShown() and not memberTeams.Delete:IsShown() and memberTeams.Add:IsShown(),
+    "a leader manages it, but only officers delete it")
+local _, raider = world:AddMember("Raider Name", nil, { rank = "Member", rankIndex = 3 })
+world:RosterChanged()
+world:RunFor(5)
+H.check(member.ns.Teams.SetMember(teamID, raider, 1, false) and member.ns.Teams.SetRank(teamID, raider, Teams.MODERATOR),
+    "a leader adds a tank and names them a moderator")
+world:RunFor(30)
+H.eq(Teams.Get(teamID).l[raider], Teams.MODERATOR, "for everyone")
+member.ns.TeamsView.Refresh()
+H.check(TeamName(memberTeams, raider) ~= nil and select(2, TeamName(memberTeams, raider)) == 1, "in the tanks' column")
+H.check(ns.Teams.SetRank(teamID, member.guid, nil) and ns.Teams.Get(teamID).l[member.guid] == nil,
+    "an officer takes ranks back too")
+H.check(ns.Teams.SetRank(teamID, member.guid, Teams.LEADER), "(a leader again)")
+world:RunFor(30)
+Errors("teams")
+
+H.section("UI: an event of a team's")
+ns.EventForm.Open(nil)
+local teamForm = ns.EventForm.Frame()
+H.MenuEntry(H.MenuOf(teamForm.Team), "Thursday team").setSelected()
+local chosen = ns.EventForm.Chosen()
+local proposed = ns.Events.DateOf(ns.Events.Now() - ns.Events.Now() % 86400 + chosen.day * 86400)
+H.check(chosen.hour == 21 and chosen.minute == 30 and (proposed.weekday == 5 or proposed.weekday == 1),
+    "picking the team proposes its next raid day, at its hour")
+H.check(chosen.ty == 0 and chosen.ii == 836 and teamForm.TitleBox:GetText() == "Zul'Gurub",
+    "and its raid, named in the title")
+H.check(teamForm.Limit:GetChecked() and teamForm.Tanks:GetText() == "2" and teamForm.Damage:GetText() == "15"
+    and teamForm.MinLevel:GetText() == "60", "with its places, and level 60")
+H.Click(teamForm.Save)
+world:RunFor(30)
+local teamEvent
+for _, one in ipairs(ns.Events.List("upcoming")) do
+    if one.tq == teamID then
+        teamEvent = one
+    end
+end
+H.check(teamEvent ~= nil and teamEvent.ti == "Zul'Gurub" and teamEvent.ml == 60 and teamEvent.ci ~= 0,
+    "created, the team's, in the calendar")
+world:RunFor(30)
+H.check(member.ns.Events.Get(teamEvent.key) and member.ns.Events.Get(teamEvent.key).tq == teamID, "everyone knows its team")
+H.check(not member.ns.Events.IsModerator(member.ns.Events.Get(teamEvent.key), member.guid),
+    "the team's leader is not its moderator before signing up, as the game's calendar has it")
+ns.EventView.Open(teamEvent.key)
+H.check(orgView.Details:GetText():find("Team: Thursday team", 1, true) ~= nil, "its view says whose it is")
+H.check(orgView.Others:GetText():find("No answer yet:", 1, true) and orgView.Others:GetText():find("Member Name", 1, true)
+    and orgView.Others:GetText():find("Raider Name", 1, true), "and which of the team have not answered")
+H.check(member.ns.Events.Answer(teamEvent.key, 1, 2), "the team's leader signs up")
+world:RunFor(60)
+H.check(member.ns.Events.IsModerator(member.ns.Events.Get(teamEvent.key), member.guid),
+    "signed up, they moderate it")
+H.eq(world.calendar.events[teamEvent.ci].invites[member.guid].modStatus, "MODERATOR", "in the game's calendar too")
+ns.EventView.Refresh()
+H.check(not orgView.Others:GetText():find("Member Name", 1, true), "no longer among those who have not answered")
+local leaderName
+for role = 1, 3 do
+    for _, button in ipairs(Names(orgView, role)) do
+        if button.signUp and button.signUp.guid == member.guid then
+            leaderName = button
+        end
+    end
+end
+H.check(leaderName ~= nil and leaderName.Text:GetText():find("UI-Group-LeaderIcon", 1, true) ~= nil,
+    "marked as the team's leader")
+ns.EventView.Close()
+Errors("an event of a team's")
+
+H.section("UI: deleting a team")
+H.Click(page.SubTabs.Tabs[3])
+ns.TeamsView.Select(teamID)
+organizer.confirm = nil
+H.Click(teamsView.Delete)
+H.check(organizer.confirm ~= nil and Teams.Get(teamID) ~= nil, "Delete team asks first")
+organizer.confirm.callback()
+world:RunFor(30)
+H.check(Teams.Get(teamID) == nil and member.ns.Teams.Get(teamID) == nil, "then it is gone, for everyone")
+H.check(ns.Events.Get(teamEvent.key) ~= nil and ns.Events.Get(teamEvent.key).tq == teamID,
+    "its events stay, as they are")
+H.Click(page.SubTabs.Tabs[1])
+Errors("deleting a team")
 
 H.section("UI: closing")
 communities:SetDisplayMode("ROSTER")

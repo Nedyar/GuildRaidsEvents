@@ -27,6 +27,7 @@ local PLACE_ROWS = 8            -- rows the list shows at once
 
 local form
 local UpdatePlace
+local ApplyTeamRaid  -- the team's places for the raid chosen (below)
 local editing      -- the key of the event changed, or nil for a new one
 local madeThere    -- it was made in the game's calendar: only what the calendar keeps changes
 local chosen = { hour = DEFAULT_HOUR, minute = 0 }  -- { ty, ii (its place), day (days from today), hour, minute }
@@ -359,6 +360,7 @@ local function Collect()
         ml = Number(form.MinLevel, ns.Pack.LIMITS.level), wk = form.Weekly:GetChecked() == true or nil,
         ii = #UI.PlacesFor(chosen.ty) > 0 and chosen.ii or nil,
         lk = form.Lock:GetChecked() == true or nil,
+        tq = not editing and chosen.tq or nil,
     }
     if form.Limit:GetChecked() then
         local max = ns.Pack.LIMITS.slots
@@ -494,6 +496,7 @@ local function PickPlace(place)
     form.PlaceList:Hide()
     ShowPlaceText()
     form.PlaceBox:ClearFocus()
+    ApplyTeamRaid()
 end
 
 local function InitPlaceRow(row, element)
@@ -634,6 +637,84 @@ local function UpdateLimit()
     end
 end
 
+-- The team ----------------------------------------------------------------------------------
+-- A new event may be for one of the guild's raid teams (Teams.lua). Picking
+-- it proposes its next raid day at its hour, and level 60; then the raid
+-- chosen, if the team keeps places for it, gets them, and an empty title
+-- the raid's name (as does the next raid chosen, while the title is still
+-- the one put there).
+
+local autoTitle  -- the title the form put in, while it is still there
+
+function ApplyTeamRaid()
+    local team = chosen.tq and ns.Teams.Get(chosen.tq)
+    if not team then
+        return
+    end
+    local slots = chosen.ii and team.r[chosen.ii]
+    if slots then
+        form.Limit:SetChecked(true)
+        form.Tanks:SetText(tostring(slots.t))
+        form.Healers:SetText(tostring(slots.h))
+        form.Damage:SetText(tostring(slots.d))
+        UpdateLimit()
+    end
+    local title = strtrim(form.TitleBox:GetText() or "")
+    local name = chosen.ii and UI.PlaceName(chosen.ii)
+    if name and (title == "" or title == autoTitle) then
+        form.TitleBox:SetText(name)
+        autoTitle = name
+    end
+end
+
+local function ApplyTeam()
+    local team = chosen.tq and ns.Teams.Get(chosen.tq)
+    if not team then
+        return
+    end
+    local start = ns.Teams.NextStart(team)
+    if start then
+        local date = Events.DateOf(start)
+        chosen.day = math.max(math.floor((start - Today()) / 86400), 0)
+        chosen.hour, chosen.minute = date.hour, date.minute
+        ShowTime()
+        UpdateDayButton()
+    end
+    form.MinLevel:SetText(tostring(ns.Teams.LEVEL))
+    -- One of its raids, if it keeps any and none of them is chosen.
+    if next(team.r) and not (chosen.ty == Events.RAID and chosen.ii and team.r[chosen.ii]) then
+        local first
+        for place in pairs(team.r) do
+            if not first or (UI.PlaceName(place) or "") < (UI.PlaceName(first) or "") then
+                first = place
+            end
+        end
+        chosen.ty, chosen.ii = Events.RAID, first
+        form.Type:GenerateMenu()
+        UpdatePlace()
+    end
+    ApplyTeamRaid()
+end
+
+local function CreateTeamRow()
+    form.TeamLabel = Label(L["Team"], RIGHT_COLUMN, -116)
+    form.Team = Dropdown(120, RIGHT_COLUMN, -131, function(_, root)
+        root:CreateRadio(L["No team"], function()
+            return chosen.tq == nil
+        end, function()
+            chosen.tq = nil
+        end)
+        for _, team in ipairs(ns.Teams.List()) do
+            root:CreateRadio(team.n, function()
+                return chosen.tq == team.id
+            end, function()
+                chosen.tq = team.id
+                ApplyTeam()
+            end)
+        end
+    end)
+end
+
 local function Create()
     form = CreateFrame("Frame", "GuildRaidsEventsForm", UIParent, "PortraitFrameTemplate")
     form:SetSize(440, 494)
@@ -666,12 +747,14 @@ local function Create()
                 local first = UI.PlacesFor(eventType)[1]
                 chosen.ii = first and first.id or nil
                 UpdatePlace()
+                ApplyTeamRaid()
             end)
         end
     end)
 
-    -- Where: the raid, the dungeon or the battleground.
+    -- Where: the raid, the dungeon or the battleground; and the team.
     CreatePlaceRow()
+    CreateTeamRow()
 
     -- Day and time.
     Label(L["Day"], LEFT, -168)
@@ -756,7 +839,7 @@ function EventForm.Open(key)
         local start = Events.DateOf(event.tm)
         local day = Events.Naive(start.year, start.month, start.day, 0, 0)
         chosen = { ty = event.ty, ii = event.ii, day = math.max(math.floor((day - Today()) / 86400), 0), hour = start.hour,
-            minute = start.minute }
+            minute = start.minute, tq = event.tq }
         form.TitleBox:SetText(event.ti)
         form.Description.EditBox:SetText(event.de or "")
         form.Limit:SetChecked(event.sl ~= nil)
@@ -789,6 +872,11 @@ function EventForm.Open(key)
         form.Hint:SetText(L["It goes to the game's calendar when you create it."])
     end
     form.Save:SetWidth(math.max(form.Save:GetTextWidth() + 28, 80))
+    autoTitle = nil
+    -- An event's team is chosen when it is made; one made in the game's
+    -- calendar has none.
+    form.Team:SetEnabled(not event)
+    form.Team:GenerateMenu()
     form.Type:GenerateMenu()
     UpdatePlace()
     ShowTime()

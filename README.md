@@ -97,6 +97,23 @@ linked to the game's calendar.
   in the addon. Your own answer, and the confirmations of the events you
   organize, reach the calendar by themselves. When both sides changed the
   same thing, the calendar's wins.
+- **Raid teams**, in the **Teams** subtab: the guild's teams on the left,
+  the one chosen on the right, with its members in three columns by role,
+  its starters above and its bench below. Officers make and delete teams
+  (**New team**, **Delete team**). Officers, a team's leaders and its
+  moderators add members by name, move them by dragging their name to
+  another column or part, and change them from their name's menu
+  (right-click); officers and leaders name leaders and moderators. A team
+  may have days, an hour and raids, each with its places per role
+  (**Settings**). Anyone may be in several teams.
+- **Events of a team's**: **New event** has a Team list. Picking a team
+  proposes its next raid day at its hour, level 60, and, for one of its
+  raids, its places and its name as the title. The event's view says whose
+  it is and which of the team have not answered yet. The team's leaders
+  (marked as the organizer) and moderators become the event's moderators
+  once they sign up, in the game's calendar too (it names a moderator only
+  among those in an event's list). Anyone in the guild may sign up, as the
+  calendar lets them.
 - **Members without the addon**: their sign-ups made in the game's calendar
   show in the event too, marked as such, as damage until the organizer or a
   moderator gives them a role, and count like any other. Any member's addon

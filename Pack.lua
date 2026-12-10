@@ -25,6 +25,9 @@ Pack.LIMITS = {
     statusEvents = EVENTS, -- events one member gave statuses in (an organizer, each of theirs),
                            -- brought outside sign-ups to, or named moderators in
     perEvent = 1000, -- statuses, outside sign-ups or moderators in one event: a guild's members at most
+                     -- (and a team's members, leaders and moderators)
+    teams = 100,     -- teams a record holds (an officer's client keeps every team: Teams.lua)
+    teamRaids = 40,  -- raids one team keeps places for
     slots = 40,      -- places of one role
     level = 255,
     bridges = 20,    -- characters the guild master lets add outside sign-ups
@@ -65,8 +68,17 @@ Pack.LIMITS = {
 --       the game's calendar, where they changed since anyone read them:
 --       { [calendar event ID] = { at = time read, cr = its creator's GUID,
 --       de = its description, l = { [GUID] = { s = calendar status, m =
---       moderator, r = time of the answer, 0 unknown } } } } (packed last,
---       after ra; CalendarLists.lua says which lines it keeps),
+--       moderator, r = time of the answer, 0 unknown } } } } (packed after
+--       ra; CalendarLists.lua says which lines it keeps),
+--   tt = the guild's raid teams as it last wrote them, or as an officer's
+--       client keeps them (Teams.lua): { [team ID] = { at = time, x =
+--       deleted, n = name, d = its days (a bit for each weekday, 1 Sunday
+--       ... 7 Saturday), h, mi = its hour and minute (nil: none), r = its
+--       raids { [Group Finder activity] = { t, h, d } places }, l =
+--       { [GUID] = 1 moderator, 2 leader }, m = { [GUID] = { ro = role,
+--       s = on the bench } } } } (packed after cs),
+--   et = the team each of its events is for: { [event ID] = team ID }
+--       (packed last, after tt),
 --   xs = sign-ups made outside the game (by another addon, through the
 --       API) that it brought in: { [key] = { [GUID] = { st, ro, no, at } } },
 --   cf = the guild's options, from its guild master only: { t = time,
@@ -355,6 +367,111 @@ local function ReadLists(reader)
     return lists
 end
 
+-- The raid teams (tt), by team ID. A team's flags: deleted, and whether it
+-- has an hour.
+local TEAM_DELETED, TEAM_TIME = 1, 2
+
+local function WriteTeams(writer, teams)
+    local ids = SortedKeys(teams)
+    writer:UInt(#ids)
+    for _, id in ipairs(ids) do
+        local team = teams[id]
+        writer:Str(id)
+        writer:UInt(team.at)
+        writer:Byte((team.x and TEAM_DELETED or 0) + (team.h and TEAM_TIME or 0))
+        if not team.x then
+            writer:Str(team.n or "")
+            writer:Byte(team.d or 0)
+            if team.h then
+                writer:Byte(team.h)
+                writer:Byte(team.mi or 0)
+            end
+            local raids = SortedKeys(team.r)
+            writer:UInt(#raids)
+            for _, place in ipairs(raids) do
+                local slots = team.r[place]
+                writer:UInt(place)
+                writer:Byte(slots.t)
+                writer:Byte(slots.h)
+                writer:Byte(slots.d)
+            end
+            local ranked = SortedKeys(team.l)
+            writer:UInt(#ranked)
+            for _, guid in ipairs(ranked) do
+                writer:Str(guid)
+                writer:Byte(team.l[guid])
+            end
+            local members = SortedKeys(team.m)
+            writer:UInt(#members)
+            for _, guid in ipairs(members) do
+                writer:Str(guid)
+                writer:Byte(team.m[guid].ro)
+                writer:Byte(team.m[guid].s and PRESENT or ABSENT)
+            end
+        end
+    end
+end
+
+local function ReadTeams(reader)
+    local count = Count(reader, LIMITS.teams, "teams")
+    if count == 0 then
+        return nil
+    end
+    local teams = {}
+    for _ = 1, count do
+        local id = reader:Str(LIMITS.id)
+        local team = { at = reader:UInt() }
+        local flags = reader:Byte()
+        if Has(flags, TEAM_DELETED) then
+            team.x = true
+        else
+            team.n = reader:Str(LIMITS.title)
+            team.d = reader:Byte()
+            if Has(flags, TEAM_TIME) then
+                team.h, team.mi = reader:Byte(), reader:Byte()
+            end
+            team.r, team.l, team.m = {}, {}, {}
+            for _ = 1, Count(reader, LIMITS.teamRaids, "team raids") do
+                local place = reader:UInt()
+                team.r[place] = { t = reader:Byte(), h = reader:Byte(), d = reader:Byte() }
+            end
+            for _ = 1, Count(reader, LIMITS.perEvent, "team leaders") do
+                local guid = reader:Str(LIMITS.text)
+                team.l[guid] = reader:Byte()
+            end
+            for _ = 1, Count(reader, LIMITS.perEvent, "team members") do
+                local guid = reader:Str(LIMITS.text)
+                team.m[guid] = { ro = reader:Byte(), s = reader:Byte() == PRESENT or nil }
+            end
+        end
+        teams[id] = team
+    end
+    return teams
+end
+
+-- The team of each of the record's events (et), by event ID.
+local function WriteEventTeams(writer, eventTeams)
+    local ids = SortedKeys(eventTeams)
+    writer:UInt(#ids)
+    for _, id in ipairs(ids) do
+        writer:Str(id)
+        writer:Str(eventTeams[id])
+    end
+end
+
+local function ReadEventTeams(reader)
+    local count = Count(reader, LIMITS.events, "event teams")
+    if count == 0 then
+        return nil
+    end
+    local eventTeams = {}
+    for _ = 1, count do
+        local id = reader:Str(LIMITS.id)
+        eventTeams[id] = reader:Str(LIMITS.id)
+    end
+    return eventTeams
+end
+
 function Pack.WriteRecord(writer, guid, record)
     local body = Pack.Writer()
     body:Str(guid)
@@ -368,6 +485,8 @@ function Pack.WriteRecord(writer, guid, record)
     WriteNested(body, record.mo, WriteModerator)
     WriteNested(body, record.ra, WriteRole)
     WriteLists(body, record.cs)
+    WriteTeams(body, record.tt)
+    WriteEventTeams(body, record.et)
     writer:Str(body:Result())
 end
 
@@ -393,6 +512,12 @@ function Pack.ReadRecord(reader)
     end
     if not reader:AtEnd() then
         record.cs = ReadLists(reader)
+    end
+    if not reader:AtEnd() then
+        record.tt = ReadTeams(reader)
+    end
+    if not reader:AtEnd() then
+        record.et = ReadEventTeams(reader)
     end
     -- Anything after this was added by a later version.
     return guid, record

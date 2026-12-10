@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- **Raid teams**: a Teams subtab with the guild's raid teams, each with its members in three columns by role, its starters above and its bench below, as an event's view has them. Officers make and delete teams; officers, a team's leaders (marked as an event's organizer) and its moderators add members by name, move them by dragging, and change them from their name's menu; officers and leaders name leaders and moderators. A team may have days, an hour and raids, each with its places per role.
+- **Events of a team's**: picking a team in New event proposes its next raid day at its hour, level 60, its raid's places, and the raid's name as the title. The event's view says whose it is, and which of the team have not answered yet; the team's leaders and moderators become the event's moderators once they sign up, in the game's calendar too.
+
 ## 0.1.0 - First version
 
 - **A Raids & Events tab on the guild window**, under Blizzard's own tabs: the guild's upcoming events, the soonest first, and those of the last week. Each row shows when the event is, its type and organizer, how many go in each role (signed up or confirmed), and your answer. A Calendar button opens the game's calendar, and the calendar's window has a button that opens the tab.

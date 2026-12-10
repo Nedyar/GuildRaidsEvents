@@ -23,6 +23,7 @@ return function(H)
     H.NoOpMethods.SetPushedTexture = true
     H.NoOpMethods.SetDisabledTexture = true
     H.NoOpMethods.SetHyperlinksEnabled = true
+    H.NoOpMethods.SetDefaultText = true
 
     -- WoW Forever's Group Finder activities, as C_LFGList gives them: a few
     -- dungeons (category 2), raids (114) and battlegrounds (118), and a

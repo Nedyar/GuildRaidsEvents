@@ -57,6 +57,14 @@ local record = {
             ["Player-1-00000011"] = { s = 8, m = true, r = 0 } } },
         [2773005] = { at = now - 5, cr = "Player-1-0000000B", de = "Made in the calendar.", l = {} },
     },
+    tt = {
+        t1abc = { at = now, n = "Thursday team", d = 17, h = 21, mi = 30, r = { [836] = { t = 2, h = 3, d = 15 } },
+            l = { ["Player-1-0000000C"] = 2, ["Player-1-0000000D"] = 1 },
+            m = { ["Player-1-0000000C"] = { ro = 1 }, ["Player-1-0000000D"] = { ro = 3, s = true } } },
+        t1abd = { at = now - 1, x = true },
+        t1abe = { at = now - 2, n = "No days", d = 0, r = {}, l = {}, m = {} },
+    },
+    et = { t2abc = "t1abc" },
     cf = { t = now, br = { "Player-1-0000000F" } },
 }
 local key, back = Pack.ReadRecord(Pack.Reader(Pack.RecordString(GUID, record)))
@@ -66,9 +74,9 @@ local bare = { n = "Solo Name", t = now, av = 100 }
 _, back = Pack.ReadRecord(Pack.Reader(Pack.RecordString(GUID, bare)))
 H.check(back.ev == nil and back.su == nil and back.ms == nil and back.xs == nil and back.cf == nil and back.pe == nil,
     "a record with nothing reads with nothing")
--- As the versions before lists read in the calendar, before roles given,
--- and before moderators, packed it (they end before them: one byte each,
--- an empty count).
+-- As the versions before teams, before lists read in the calendar,
+-- before roles given, and before moderators, packed it (they end before
+-- them: one byte each, an empty count).
 local bareString = Pack.RecordString(GUID, bare)
 local function Older(dropped)
     local bareReader = Pack.Reader(bareString)
@@ -78,11 +86,15 @@ local function Older(dropped)
     return pcall(Pack.ReadRecord, Pack.Reader(older:Result()))
 end
 local olderOK, olderGUID, olderBack = Older(1)
-H.check(olderOK and olderGUID == GUID and olderBack.cs == nil, "a record packed before lists read in the calendar still reads")
+H.check(olderOK and olderGUID == GUID and olderBack.et == nil, "a record packed before events' teams still reads")
 olderOK, olderGUID, olderBack = Older(2)
+H.check(olderOK and olderGUID == GUID and olderBack.tt == nil and olderBack.et == nil, "and one packed before teams")
+olderOK, olderGUID, olderBack = Older(3)
+H.check(olderOK and olderGUID == GUID and olderBack.cs == nil, "and one packed before lists read in the calendar")
+olderOK, olderGUID, olderBack = Older(4)
 H.check(olderOK and olderGUID == GUID and olderBack.ra == nil and olderBack.cs == nil,
     "and one packed before roles given")
-olderOK, olderGUID, olderBack = Older(3)
+olderOK, olderGUID, olderBack = Older(5)
 H.check(olderOK and olderGUID == GUID and olderBack.mo == nil and olderBack.ra == nil,
     "and one packed before moderators")
 -- A later version's extra fields are skipped, and the next record still reads.
@@ -145,6 +157,14 @@ H.eq(Without(function(r) r.cs[2773004].l["nope"] = { s = 6 } end).cs[2773004].l[
 H.eq(Without(function(r) r.cs[2773004].at = now + 3600 end).cs[2773004], nil, "a list read in the future left out")
 H.eq(Without(function(r) r.cs[2773004].cr = "nope" end).cs[2773004], nil, "a list with a bad creator left out")
 H.eq(Without(function(r) r.cs[0.5] = r.cs[2773004] end).cs[0.5], nil, "a list of no calendar event left out")
+H.check(ns.Same(clean.tt, record.tt) and ns.Same(clean.et, record.et), "teams and events' teams pass")
+H.eq(Without(function(r) r.tt.t1abc.n = "" end).tt.t1abc, nil, "a team with no name left out")
+H.eq(Without(function(r) r.tt.t1abc.h = 24 end).tt.t1abc, nil, "a team at no hour left out")
+H.eq(Without(function(r) r.tt.t1abc.m["Player-1-0000000C"].ro = 4 end).tt.t1abc.m["Player-1-0000000C"], nil,
+    "a member in no role left out")
+H.eq(Without(function(r) r.tt.t1abc.l["Player-1-0000000C"] = 3 end).tt.t1abc.l["Player-1-0000000C"], nil,
+    "an unknown rank left out")
+H.eq(Without(function(r) r.et["bad id"] = "t1abc" end).et["bad id"], nil, "an event's team with a bad ID left out")
 
 H.section("Places")
 local UI = ns.UI
@@ -364,6 +384,77 @@ H.check(guild.members[solo.guid].cs[CI] ~= nil and guild.members[solo.guid].cs[9
 guild.members[solo.guid].cs, guild.members[officer].cs, guild.members[lateMember] = nil, nil, nil
 guild.members[member].ms, guild.members[member].mo = wasStatuses, wasNamings
 base.ci = wasCI
+Refresh()
+
+H.section("Teams: who makes and changes them")
+local Teams = ns.Teams
+local function TeamVersion(by, at, name, ranks, x)
+    guild.members[by].tt = { tm1 = x and { at = at, x = true } or { at = at, n = name, d = 0, r = {}, l = ranks,
+        m = { [member] = { ro = 1 }, [bridge] = { ro = 2, s = true } } } }
+    Events.Invalidate()
+end
+TeamVersion(other, now - 50, "Not a team", { [other] = Teams.LEADER })
+H.eq(Teams.Get("tm1"), nil, "a team made by someone who is no officer is none")
+TeamVersion(officer, now - 40, "Core", { [member] = Teams.LEADER })
+H.check(Teams.Get("tm1") ~= nil and Teams.Get("tm1").n == "Core" and Teams.Get("tm1").m[bridge].s,
+    "an officer's is one (what came before it from someone else does not count)")
+TeamVersion(member, now - 30, "Core B", { [member] = Teams.LEADER, [bridge] = Teams.MODERATOR })
+H.check(Teams.Get("tm1").n == "Core B" and Teams.Get("tm1").l[bridge] == Teams.MODERATOR,
+    "its leader changes it, and names a moderator")
+TeamVersion(bridge, now - 20, "Core C", { [bridge] = Teams.LEADER })
+H.check(Teams.Get("tm1").n == "Core C" and Teams.Get("tm1").l[bridge] == Teams.MODERATOR
+    and Teams.Get("tm1").l[member] == Teams.LEADER, "its moderator changes it, but not its leaders and moderators")
+TeamVersion(other, now - 10, "Hacked", { [other] = Teams.LEADER })
+H.eq(Teams.Get("tm1").n, "Core C", "someone who is neither changes nothing")
+TeamVersion(other, now - 5, nil, nil, true)
+H.check(Teams.Get("tm1") ~= nil, "nor deletes it")
+H.check(Teams.MayManage(Teams.Get("tm1"), bridge) and not Teams.MayRank(Teams.Get("tm1"), bridge)
+    and Teams.MayRank(Teams.Get("tm1"), member) and not Teams.MayManage(Teams.Get("tm1"), other),
+    "rights: moderators change it, leaders and officers name ranks")
+-- Every officer's client keeps the teams: the officer who made it may stop
+-- being one (or leave), the team stays.
+Teams.Keep()
+H.check(guild.members[solo.guid].tt and guild.members[solo.guid].tt.tm1 and guild.members[solo.guid].tt.tm1.n == "Core C",
+    "the guild master's client keeps a copy")
+world.officerRanks = {}
+ns.Rights.ForgetRanks()
+Events.Invalidate()
+H.check(not ns.Rights.IsOfficer(officer) and Teams.Get("tm1") ~= nil and Teams.Get("tm1").n == "Core C",
+    "the officer who made it is one no more: it stays, by the copy another officer keeps")
+world.officerRanks = { [1] = true }
+ns.Rights.ForgetRanks()
+guild.members[solo.guid].tt.tm1 = { at = now - 25, x = true }
+Events.Invalidate()
+H.eq(Teams.Get("tm1"), nil, "an officer's deletion counts, older than changes made since too")
+Teams.Keep()
+H.check(guild.members[solo.guid].tt.tm1.x, "and is kept as such")
+guild.members[solo.guid].tt = nil
+TeamVersion(officer, now - 40, "Core", { [member] = Teams.LEADER, [bridge] = Teams.MODERATOR })
+guild.members[member].tt, guild.members[bridge].tt, guild.members[other].tt = nil, nil, nil
+Events.Invalidate()
+-- When it raids.
+local thursday = Teams.Get("tm1")
+thursday.d, thursday.h, thursday.mi = Teams.DaysWith(0, 5, true), 21, 30
+local nextRaid = Teams.NextStart(thursday)
+local nextDate = Events.DateOf(nextRaid)
+H.check(nextDate.weekday == 5 and nextDate.hour == 21 and nextDate.minute == 30 and nextRaid > Events.Now()
+    and nextRaid <= Events.Now() + 7 * 86400, "its next raid: the next Thursday at 21:30")
+H.eq(Teams.NextStart({ d = 0, h = 21 }), nil, "none with no days")
+-- An event of the team's: its leaders and moderators moderate it once in
+-- its list.
+local namedBefore, bridgeAnswers = guild.members[member].mo, guild.members[bridge].su
+guild.members[member].et = { e1 = "tm1" }
+guild.members[bridge].su = nil
+Refresh()
+H.check(event.tq == "tm1" and not Events.IsModerator(event, bridge), "the team's moderator, not in the event's list yet")
+guild.members[bridge].su = { [eventKey] = { st = 1, ro = 2, at = now } }
+Refresh()
+H.check(Events.IsModerator(event, bridge), "signed up, they moderate it")
+guild.members[member].mo = { [eventKey] = { [bridge] = { on = false, at = now } } }
+Refresh()
+H.check(not Events.IsModerator(event, bridge), "unless taken back since, as in the game's calendar")
+guild.members[member].et, guild.members[member].mo, guild.members[bridge].su = nil, namedBefore, bridgeAnswers
+guild.members[officer].tt = nil
 Refresh()
 
 H.section("Events: the player's own changes")

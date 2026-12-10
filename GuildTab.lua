@@ -1,7 +1,9 @@
 -- GuildTab.lua: a "Raids & Events" tab on the guild window, under Blizzard's
 -- own side tabs (Chat, Roster, Guild Info...). Its subtabs list the
--- upcoming events and those of the last week (EventList.lua); a click on
--- one opens it (EventView.lua). Under the list: New event (EventForm.lua).
+-- upcoming events and those of the last week (EventList.lua), a click on
+-- one opening it (EventView.lua), and the guild's raid teams
+-- (TeamsView.lua). Under the list: New event (EventForm.lua); under the
+-- teams, New team (officers only).
 -- Above it, on the right: Calendar, which opens the game's calendar; and
 -- on the calendar's window, a button that opens this tab.
 --
@@ -39,7 +41,7 @@ local microMark      -- on the micro menu's button (CreateMicroMark)
 local remembered     -- the Blizzard tab that was selected when our panel opened
 local hiddenChatBar  -- the chat's scroll bar, while our panel hides it
 local faded = {}     -- [Blizzard frame] = its alpha, while our panel hides it
-local SUBTABS = { "upcoming", "past" }
+local SUBTABS = { "upcoming", "past", "teams" }
 local selected = 1
 
 -- The shared list -------------------------------------------------------------------
@@ -73,6 +75,7 @@ local function UpdateSubTabs()
     local texts = {
         unseen > 0 and ("%s (%d)"):format(L["Upcoming"], unseen) or L["Upcoming"],
         L["Last week"],
+        L["Teams"],
     }
     for i, subtab in ipairs(page.SubTabs.Tabs) do
         subtab:SetText(texts[i])
@@ -98,19 +101,23 @@ end
 -- why the calendar refused the last change.
 local function UpdateButtons()
     local viewing = ns.EventView.Shown() ~= nil
+    local teams = not viewing and SUBTABS[selected] == "teams"
     local reason
     if not ns.Rights.MayCreate() then
         reason = L["Syncing the calendar..."]
     elseif ns.Calendar.AtLimit() then
         reason = ns.Calendar.LimitText()
     end
-    page.New:SetShown(not viewing)
+    page.New:SetShown(not viewing and not teams)
     page.New:SetEnabled(reason == nil)
     page.New.reason = reason
+    page.NewTeam:SetShown(teams and ns.Teams.MayCreate())
     page.Hint:ClearAllPoints()
     page.Hint:SetPoint("LEFT", page.Content, "BOTTOMLEFT", 4, -15)
     if page.New:IsShown() then
         page.Hint:SetPoint("RIGHT", page.New, "LEFT", -8, 0)
+    elseif page.NewTeam:IsShown() then
+        page.Hint:SetPoint("RIGHT", page.NewTeam, "LEFT", -8, 0)
     else
         page.Hint:SetPoint("RIGHT", page.Content, "BOTTOMRIGHT", 0, -15)
     end
@@ -125,11 +132,17 @@ local function RefreshPage()
     UpdateBadge()
     UpdateButtons()
     local viewing = ns.EventView.Shown() ~= nil
-    page.List:SetShown(not viewing)
+    local teams = not viewing and SUBTABS[selected] == "teams"
+    page.List:SetShown(not viewing and not teams)
     page.SubTabs:SetShown(not viewing)
+    if teams then
+        ns.TeamsView.Show()
+    else
+        ns.TeamsView.Hide()
+    end
     if viewing then
         ns.EventView.Refresh()
-    else
+    elseif not teams then
         ns.EventList.Show(page.List, SUBTABS[selected])
     end
 end
@@ -289,6 +302,7 @@ local function CreatePage()
 
     page.List = ns.EventList.Create(page.Content)
     page.View = ns.EventView.Create(page.Content)
+    page.Teams = ns.TeamsView.Create(page.Content)
     CreateSubTabs()
 
     -- Under the inset, where Guild Info has its buttons.
@@ -300,6 +314,17 @@ local function CreatePage()
     UI.SetTooltip(page.New, L["New event"], function(self)
         return self.reason
     end)
+    -- Under the teams, in its place: a new team, named in its settings.
+    page.NewTeam = UI.Button(page, L["New team"], function()
+        local id = ns.Teams.Create(L["New team"])
+        if id then
+            ns.TeamsView.Select(id)
+            ns.TeamsView.OpenSettings(id)
+        end
+    end)
+    SizeAsTheGame(page.NewTeam)
+    page.NewTeam:SetPoint("BOTTOMRIGHT", communities, "BOTTOMRIGHT", -BUTTON_INSET, BUTTON_INSET)
+    page.NewTeam:Hide()
     page.Hint = page:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
     page.Hint:SetPoint("LEFT", page.Content, "BOTTOMLEFT", 4, -15)
     page.Hint:SetPoint("RIGHT", page.New, "LEFT", -8, 0)
@@ -410,7 +435,7 @@ function GuildTab.UpdateMarks()
         -- Whether the game's calendar takes the player's answer, or a new
         -- event, now.
         ns.EventView.UpdateControls()
-        if not ns.EventView.Shown() then
+        if not ns.EventView.Shown() and SUBTABS[selected] ~= "teams" then
             ns.EventList.Show(page.List, SUBTABS[selected])
         end
     end

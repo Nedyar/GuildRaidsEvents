@@ -252,6 +252,88 @@ local function CleanLists(lists, now)
     return next(result) and result or nil
 end
 
+-- The raid teams (tt): { [team ID] = { at, x, n, d, h, mi, r, l, m } }
+-- (Teams.lua), at most LIMITS.teams. What does not pass inside a team is
+-- left out; a team with no name or a bad time, whole.
+local function CleanTeam(team, now)
+    if type(team) ~= "table" or not IsTime(team.at, now) then
+        return nil
+    elseif team.x then
+        return { at = team.at, x = true }
+    end
+    local name = CleanText(team.n, LIMITS.title)
+    if not name or name == "" or not Lib.IsCount(team.d or 0, 127)
+            or (team.h ~= nil and (not Lib.IsCount(team.h, 23) or not Lib.IsCount(team.mi or 0, 59))) then
+        return nil
+    end
+    local clean = { at = team.at, n = name, d = team.d or 0, h = team.h, mi = team.h and (team.mi or 0) or nil,
+        r = {}, l = {}, m = {} }
+    local raids = {}
+    for place in pairs(type(team.r) == "table" and team.r or {}) do
+        if Lib.IsCount(place, 1000000) and place > 0 then
+            raids[#raids + 1] = place
+        end
+    end
+    table.sort(raids)
+    for index, place in ipairs(raids) do
+        local slots = team.r[place]
+        if index <= LIMITS.teamRaids and type(slots) == "table" and Lib.IsCount(slots.t, LIMITS.slots)
+                and Lib.IsCount(slots.h, LIMITS.slots) and Lib.IsCount(slots.d, LIMITS.slots) then
+            clean.r[place] = { t = slots.t, h = slots.h, d = slots.d }
+        end
+    end
+    local count = 0
+    for _, guid in ipairs(SortedKeys(type(team.l) == "table" and team.l or {})) do
+        local rank = team.l[guid]
+        if count < LIMITS.perEvent and Lib.IsGUID(guid) and (rank == 1 or rank == 2) then
+            clean.l[guid] = rank
+            count = count + 1
+        end
+    end
+    count = 0
+    for _, guid in ipairs(SortedKeys(type(team.m) == "table" and team.m or {})) do
+        local member = team.m[guid]
+        if count < LIMITS.perEvent and Lib.IsGUID(guid) and type(member) == "table" and Lib.IsCount(member.ro, 3)
+                and member.ro >= 1 then
+            clean.m[guid] = { ro = member.ro, s = member.s == true or nil }
+            count = count + 1
+        end
+    end
+    return clean
+end
+
+Data.CleanTeam = CleanTeam
+
+local function CleanTeams(teams, now)
+    if type(teams) ~= "table" then
+        return nil
+    end
+    local result, count = {}, 0
+    for _, id in ipairs(SortedKeys(teams)) do
+        local team = Data.IsID(id) and CleanTeam(teams[id], now)
+        if team and count < LIMITS.teams then
+            result[id] = team
+            count = count + 1
+        end
+    end
+    return next(result) and result or nil
+end
+
+-- The team of each event (et): { [event ID] = team ID }.
+local function CleanEventTeams(eventTeams)
+    if type(eventTeams) ~= "table" then
+        return nil
+    end
+    local result, count = {}, 0
+    for _, id in ipairs(SortedKeys(eventTeams)) do
+        if Data.IsID(id) and Data.IsID(eventTeams[id]) and count < LIMITS.events then
+            result[id] = eventTeams[id]
+            count = count + 1
+        end
+    end
+    return next(result) and result or nil
+end
+
 local function CleanOptions(options, now)
     if type(options) ~= "table" or not IsTime(options.t, now) or type(options.br) ~= "table" then
         return nil
@@ -314,6 +396,8 @@ function Data.CleanRecord(record, now)
     clean.mo = CleanNested(record.mo, CleanModerator, now)
     clean.ra = CleanNested(record.ra, CleanRole, now)
     clean.cs = CleanLists(record.cs, now)
+    clean.tt = CleanTeams(record.tt, now)
+    clean.et = CleanEventTeams(record.et)
     if record.cf ~= nil then
         clean.cf = CleanOptions(record.cf, now)
     end

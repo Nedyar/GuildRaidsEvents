@@ -27,7 +27,7 @@ Lib.Attach(ns, {
 -- release, it tells the guild it runs the last release (ANNOUNCE_AS): it
 -- keeps sharing with the members on it, who are not told to update to a
 -- version they cannot get yet. Set it to nil for the release.
-local ANNOUNCE_AS = nil
+local ANNOUNCE_AS = "0.1.0"
 if ANNOUNCE_AS then
     ns.VERSION_NUM = Lib.VersionNumber(ANNOUNCE_AS)
 end
@@ -38,8 +38,8 @@ function ns.Sync.OwnReady()
 end
 
 -- Changes the members wait for (a sign-up, a confirmation, one made in the
--- game's calendar) go out within seconds.
-for _, kind in ipairs({ "events", "signUps", "statuses", "external", "options", "lists" }) do
+-- game's calendar, a team's) go out within seconds.
+for _, kind in ipairs({ "events", "signUps", "statuses", "external", "options", "lists", "teams" }) do
     ns.Sync.QUICK_KINDS[kind] = true
 end
 
@@ -62,7 +62,7 @@ events:SetScript("OnEvent", function(self, event, name)
         -- Each part starts on its own, so a failure in one (reported as a
         -- normal Lua error) does not stop the others.
         local parts = {
-            ns.Events.Init, ns.Calendar.Init, ns.Reminders.Init, ns.GuildTab.Init, ns.Options.Init,
+            ns.Events.Init, ns.Teams.Init, ns.Calendar.Init, ns.Reminders.Init, ns.GuildTab.Init, ns.Options.Init,
         }
         for _, init in ipairs(parts) do
             xpcall(init, geterrorhandler())

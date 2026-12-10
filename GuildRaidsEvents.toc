@@ -33,6 +33,7 @@ Core.lua
 Pack.lua
 Data.lua
 Rights.lua
+Teams.lua
 Events.lua
 States.lua
 Roles.lua
@@ -49,6 +50,7 @@ UI.lua
 EventList.lua
 EventView.lua
 EventForm.lua
+TeamsView.lua
 GuildTab.lua
 Options.lua
 #@do-not-package@

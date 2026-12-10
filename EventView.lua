@@ -33,6 +33,13 @@ local view       -- the frame
 local shownKey   -- the event shown
 local EditNote   -- opens the note's window (below)
 
+-- A member's rank in the team an event is for (Teams.lua): Teams.LEADER,
+-- MODERATOR, or nil.
+local function TeamRank(event, guid)
+    local team = event and event.tq and ns.Teams.Get(event.tq)
+    return team and team.l[guid] or nil
+end
+
 -- The role for the event shown: the player's sign-up's, or the one picked
 -- in the menu; else their default role (Roles.lua).
 local Roles = ns.Roles
@@ -97,6 +104,10 @@ local function ShowTooltip(owner, signUp, draggable)
         GameTooltip:AddLine(L["Signed up in the game's calendar, without the addon."], 0.6, 0.8, 1, true)
     end
     local event = Events.Get(shownKey)
+    local rank = TeamRank(event, signUp.guid)
+    if rank then
+        GameTooltip:AddLine(rank == ns.Teams.LEADER and L["Team leader"] or L["Team moderator"], 0.6, 0.8, 1, true)
+    end
     if event and (ns.Rights.MayIManage(event) or signUp.guid == ns.playerGUID) then
         GameTooltip:AddLine(L["Right-click for its menu."], 0.5, 1, 0.5, true)
         if draggable then
@@ -276,9 +287,10 @@ end
 -- member's answer or a status given), in the game's colour for it.
 local function NameText(signUp)
     local name = UI.ClassColored(signUp.name or "?", signUp.class)
-    -- The organizer and the moderators marked as in the game's calendar.
+    -- The organizer and the moderators marked as in the game's calendar;
+    -- the leaders of the event's team as its organizer.
     local event = Events.Get(shownKey)
-    if event and signUp.guid == event.owner then
+    if event and (signUp.guid == event.owner or TeamRank(event, signUp.guid) == ns.Teams.LEADER) then
         name = LEADER_ICON .. name
     elseif event and Events.IsModerator(event, signUp.guid) then
         name = MODERATOR_ICON .. name
@@ -583,6 +595,10 @@ local function DetailsText(event)
         return L["Made in the game's calendar, without the addon."]
     end
     local parts = {}
+    local team = event.tq and ns.Teams.Get(event.tq)
+    if team then
+        parts[#parts + 1] = L["Team: %s"]:format(team.n)
+    end
     if (event.ml or 0) > 0 then
         parts[#parts + 1] = L["Level %d or higher"]:format(event.ml)
     end
@@ -660,7 +676,28 @@ function EventView.Refresh()
             ScrollBoxConstants and ScrollBoxConstants.RetainScrollPosition)
     end
     wipe(linked)
-    view.Others:SetText(("%s: %s"):format(UI.StatusName(Events.OUT), Names(out, manager)))
+    local others = ("%s: %s"):format(UI.StatusName(Events.OUT), Names(out, manager))
+    -- An event of a team's: its members who have not answered yet.
+    local team = event.tq and ns.Teams.Get(event.tq)
+    if team then
+        local answered, waiting = {}, {}
+        for _, signUp in ipairs(signUps) do
+            answered[signUp.guid] = States.Of(signUp) ~= "none"
+        end
+        for guid in pairs(team.m) do
+            if not answered[guid] then
+                local entry = ns.Roster.members[guid]
+                waiting[#waiting + 1] = { name = Events.MemberName(guid) or "?", class = entry and entry.c }
+            end
+        end
+        table.sort(waiting, function(a, b)
+            return a.name < b.name
+        end)
+        if #waiting > 0 then
+            others = others .. "  ·  " .. L["No answer yet: %s"]:format(Names(waiting))
+        end
+    end
+    view.Others:SetText(others)
 
     EventView.UpdateControls(signUps)
     view.Role:GenerateMenu()
