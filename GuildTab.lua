@@ -1,7 +1,7 @@
 -- GuildTab.lua: a "Raids & Events" tab on the guild window, under Blizzard's
 -- own side tabs (Chat, Roster, Guild Info...). Its subtabs list the
 -- upcoming events and those of the last week (EventList.lua), a click on
--- one opening it (EventView.lua), and the guild's raid teams
+-- one opening it (EventView.lua), and the guild's teams
 -- (TeamsView.lua). Under the list: New event (EventForm.lua); under the
 -- teams, New team (officers only).
 -- Above it, on the right: Calendar, which opens the game's calendar; and

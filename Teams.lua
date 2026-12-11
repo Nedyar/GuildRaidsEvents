@@ -1,11 +1,12 @@
--- Teams.lua: the guild's raid teams (TeamsView.lua shows them), as every
+-- Teams.lua: the guild's teams (TeamsView.lua shows them), as every
 -- client works them out from the members' records (tt, see Pack.lua).
 --
---   - A team has a name, its members (each in a role, starting or on the
---     bench; anyone may be in several teams), its leaders and moderators,
---     and, if it is given them, the days and hour it raids and its raids,
---     each with its places per role (EventForm.lua fills a new event of
---     the team's with them).
+--   - A team has a name, the kinds of events it does (raids, dungeons, PvP:
+--     one or more), its members (each in a role, starting or on the bench;
+--     anyone may be in several teams), its leaders and moderators, and its
+--     schedule: lines, each with any of a place of those kinds (with its
+--     places per role), a weekday and an hour (EventForm.lua fills a new
+--     event of the team's with the next one).
 --   - Only officers (the guild master and the ranks with the game's "Has
 --     officer privileges") create and delete teams. Officers, its leaders
 --     and its moderators change it; officers and its leaders name and take
@@ -29,7 +30,13 @@ ns.Teams = Teams
 local LIMITS = ns.Pack.LIMITS
 
 Teams.MODERATOR, Teams.LEADER = 1, 2
-Teams.LEVEL = 60  -- the minimum level of a team's events
+Teams.LEVEL = 60  -- the minimum level of a team's events (but a dungeon's: its own)
+
+-- The kinds of events a team may do: the event types (the game's numbers,
+-- as Events.lua has them) of raids, dungeons and PvP. A team's (k) are a
+-- bit for each, 2 ^ type; raids alone when it has none (as teams first were).
+Teams.KINDS = { 0, 1, 2 }
+Teams.RAIDS = 1  -- k with raids alone
 
 local cache  -- { [id] = team }: the teams, until the data or the roster change
 
@@ -37,12 +44,41 @@ function Teams.Invalidate()
     cache = nil
 end
 
+-- Whether events of that type are one of the kinds the team does.
+function Teams.Does(team, eventType)
+    return Teams.IsKind(eventType) and math.floor((team.k or Teams.RAIDS) / 2 ^ eventType) % 2 == 1
+end
+
+-- Whether a team may do events of that type at all (not meetings, others).
+function Teams.IsKind(eventType)
+    return eventType == 0 or eventType == 1 or eventType == 2
+end
+
+-- Kinds k with eventType's added (on) or taken out.
+function Teams.KindsWith(k, eventType, on)
+    local bit = 2 ^ eventType
+    local has = math.floor(k / bit) % 2 == 1
+    if on and not has then
+        return k + bit
+    elseif not on and has then
+        return k - bit
+    end
+    return k
+end
+
+-- The lines of a team's schedule ({ ii, sl, wd, tm }), copied.
+function Teams.CopyLines(lines)
+    local copy = {}
+    for index, line in ipairs(lines or {}) do
+        copy[index] = { ii = line.ii, wd = line.wd, tm = line.tm,
+            sl = line.sl and { t = line.sl.t, h = line.sl.h, d = line.sl.d } or nil }
+    end
+    return copy
+end
+
 -- A team's fields, copied.
 local function Copy(team)
-    local copy = { n = team.n, d = team.d or 0, h = team.h, mi = team.mi, r = {}, l = {}, m = {} }
-    for place, slots in pairs(team.r or {}) do
-        copy.r[place] = { t = slots.t, h = slots.h, d = slots.d }
-    end
+    local copy = { n = team.n, k = team.k, e = Teams.CopyLines(team.e), l = {}, m = {} }
     for guid, rank in pairs(team.l or {}) do
         copy.l[guid] = rank
     end
@@ -224,7 +260,7 @@ function Teams.Create(name)
         return nil
     end
     local id = NewID()
-    if not Write({ id = id, n = name, d = 0, r = {}, l = {}, m = {} }, function() end) then
+    if not Write({ id = id, n = name, k = Teams.RAIDS, e = {}, l = {}, m = {} }, function() end) then
         return nil
     end
     return id
@@ -260,21 +296,14 @@ function Teams.SetName(id, name)
     end)
 end
 
--- days: a bit for each weekday (1 Sunday ... 7 Saturday, as Events.DateOf
--- gives them); hour nil for none.
-function Teams.SetSchedule(id, days, hour, minute)
+-- The team's schedule: lines in order, each with any of a place (a raid, a
+-- dungeon, a battleground) with its places per role (ii, sl = { t, h, d }),
+-- a weekday (wd, 1 Sunday ... 7 Saturday, as Events.DateOf gives them) and
+-- an hour (tm, minutes after midnight). A raid may be on several lines
+-- (several days to finish it).
+function Teams.SetLines(id, lines)
     return Teams.Change(id, function(copy)
-        copy.d = days or 0
-        copy.h = hour
-        copy.mi = hour and (minute or 0) or nil
-    end)
-end
-
--- A raid of the team's, with its places per role ({ t, h, d }), or nil to
--- take it out.
-function Teams.SetRaid(id, place, slots)
-    return Teams.Change(id, function(copy)
-        copy.r[place] = slots and { t = slots.t, h = slots.h, d = slots.d } or nil
+        copy.e = Teams.CopyLines(lines)
     end)
 end
 
@@ -305,38 +334,51 @@ end
 
 -- What the team does when ---------------------------------------------------------------------
 
--- Whether the team raids on that weekday (1 Sunday ... 7 Saturday).
-function Teams.RaidsOn(team, weekday)
-    return math.floor((team.d or 0) / 2 ^ (weekday - 1)) % 2 == 1
-end
-
-function Teams.DaysWith(days, weekday, on)
-    local bit = 2 ^ (weekday - 1)
-    local has = math.floor(days / bit) % 2 == 1
-    if on and not has then
-        return days + bit
-    elseif not on and has then
-        return days - bit
-    end
-    return days
-end
-
--- The start (Events.Naive) of the team's next raid after now: the next of
--- its days at its hour; nil when it has neither.
-function Teams.NextStart(team, now)
-    if not team.h or (team.d or 0) == 0 then
-        return nil
-    end
-    now = now or ns.Events.Now()
+-- When a line with a weekday comes next after now (Events.Naive): that
+-- day at its hour, once the hour is still to come; with no hour, that day
+-- from today on (its midnight).
+local function NextTime(line, now)
     local today = ns.Events.DateOf(now)
     local midnight = ns.Events.Naive(today.year, today.month, today.day, 0, 0)
     for ahead = 0, 7 do
         local day = midnight + ahead * 86400
-        local start = day + team.h * 3600 + (team.mi or 0) * 60
-        if Teams.RaidsOn(team, ns.Events.DateOf(day).weekday) and start > now then
-            return start
+        if ns.Events.DateOf(day).weekday == line.wd then
+            local start = day + (line.tm or 0) * 60
+            if not line.tm or start > now then
+                return start
+            end
         end
     end
+end
+
+-- The line of the team's schedule a new event of the team's is for, and
+-- its day when it has one (Events.Naive, its midnight when it has no
+-- hour): the one with a weekday that comes next; with none, the first.
+-- Only lines of that place when place is given, and those fits(line) takes
+-- when it is given. nil when there is none.
+function Teams.NextLine(team, place, now, fits)
+    now = now or ns.Events.Now()
+    local best, bestStart, first
+    for _, line in ipairs(team.e or {}) do
+        if (not place or line.ii == place) and (not fits or fits(line)) then
+            first = first or line
+            local start = line.wd and NextTime(line, now)
+            if start and (not bestStart or start < bestStart) then
+                best, bestStart = line, start
+            end
+        end
+    end
+    return best or first, bestStart
+end
+
+-- Whether a place is on any line of the team's schedule.
+function Teams.HasPlace(team, place)
+    for _, line in ipairs(team.e or {}) do
+        if line.ii == place then
+            return true
+        end
+    end
+    return false
 end
 
 -- Upkeep ------------------------------------------------------------------------------------------

@@ -112,6 +112,13 @@ function Roles.Default()
     return Chosen()[Roles.ActiveTree() or 0] or Roles.OfSpec()
 end
 
+-- The role to sign up to an event with when none was chosen for it: the
+-- one the player has in its team, for an event of a team's they are in;
+-- else their default.
+function Roles.ForEvent(event)
+    return ns.Events.TeamRole(event, ns.playerGUID) or Roles.Default()
+end
+
 -- The player chose a role: it is the default with this specialization from
 -- now on.
 function Roles.Remember(role)

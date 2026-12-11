@@ -24,15 +24,16 @@ return function(H)
     H.NoOpMethods.SetDisabledTexture = true
     H.NoOpMethods.SetHyperlinksEnabled = true
     H.NoOpMethods.SetDefaultText = true
+    H.NoOpMethods.SetHighlightAtlas = true
 
     -- WoW Forever's Group Finder activities, as C_LFGList gives them: a few
     -- dungeons (category 2), raids (114) and battlegrounds (118), and a
     -- quest (116), which is no place.
     H.ACTIVITIES = {
-        [796] = { "Wailing Caverns", "", 2, 15 }, [797] = { "Scholomance", "", 2, 55 },
+        [796] = { "Wailing Caverns", "", 2, 15 }, [797] = { "Scholomance", "", 2, 55, 5, 289 },
         [798] = { "Sima Ígnea", "", 2, 13 }, [805] = { "Scarlet Monastery - Graveyard", "Scarlet Graveyard", 2, 26 },
         [813] = { "Dire Maul (East)", "", 2, 55 },
-        [836] = { "Zul'Gurub", "", 114, 56 }, [838] = { "Onyxia's Lair", "", 114, 60 }, [839] = { "Molten Core", "", 114, 60 },
+        [836] = { "Zul'Gurub", "", 114, 56, 20, 309 }, [838] = { "Onyxia's Lair", "", 114, 60, 40, 249 }, [839] = { "Molten Core", "", 114, 60, 40 },
         [919] = { "Warsong Gulch", "", 118, 10 }, [920] = { "Warsong Gulch", "", 118, 20 }, [932] = { "Alterac Valley", "", 118, 51 },
         [1992] = { "Islas Lanza Negra", "", 118, 60 }, [1000] = { "Questing", "", 116, 1 },
     }
@@ -41,6 +42,12 @@ return function(H)
     end
     H.FrameMethods.SetTexture = function(self, texture)
         self._texture = texture
+    end
+    H.FrameMethods.SetAtlas = function(self, atlas)
+        self._atlas = atlas
+    end
+    H.FrameMethods.GetAtlas = function(self)
+        return self._atlas
     end
     H.FrameMethods.Enable = function(self)
         self:SetEnabled(true)
@@ -282,6 +289,23 @@ return function(H)
             end
             return false
         end
+        -- An atlas inside a text, as the game's TextureUtil writes it.
+        env.CreateAtlasMarkup = function(atlas, width, height, offsetX, offsetY)
+            return ("|A:%s:%d:%d:%d:%d|a"):format(atlas, height or 0, width or 0, offsetX or 0, offsetY or 0)
+        end
+        -- The group finder's small role icons on one sheet, as the game
+        -- keeps atlases: a quarter of its width each, in its top half.
+        local atlasInfo = env.C_Texture and env.C_Texture.GetAtlasInfo
+        env.C_Texture = {
+            GetAtlasInfo = function(atlas)
+                local column = ({ tank = 0, heal = 1, dps = 2 })[atlas:match("^groupfinder%-icon%-role%-micro%-(%a+)$") or ""]
+                if column then
+                    return { width = 32, height = 32, file = 4000000, leftTexCoord = column / 4,
+                        rightTexCoord = (column + 1) / 4, topTexCoord = 0, bottomTexCoord = 0.5 }
+                end
+                return atlasInfo and atlasInfo(atlas)
+            end,
+        }
         -- The game's clock setting: 24 hours, unless a test sets
         -- client.twelveHour.
         env.GetCVarBool = function(name)
@@ -660,7 +684,8 @@ return function(H)
                     return nil
                 end
                 return { fullName = activity[1], shortName = activity[2], categoryID = activity[3],
-                    minLevelSuggestion = activity[4], minLevel = activity[4], isPvpActivity = activity[3] == 118 }
+                    minLevelSuggestion = activity[4], minLevel = activity[4], maxNumPlayers = activity[5], mapID = activity[6],
+                    isPvpActivity = activity[3] == 118 }
             end,
         }
     end

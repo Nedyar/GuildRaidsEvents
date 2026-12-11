@@ -22,12 +22,11 @@ local TITLE_LETTERS = 31        -- as the game's calendar allows
 local DESCRIPTION_LETTERS = 255
 local DEFAULT_HOUR = 21
 local CELL = 28                 -- a day's square in the month's calendar
-local PLACE_ROW = 18            -- a place's row in the list under its box
-local PLACE_ROWS = 8            -- rows the list shows at once
 
 local form
 local UpdatePlace
-local ApplyTeamRaid  -- the team's places for the raid chosen (below)
+local UpdatePortrait  -- the window's icon (below)
+local ApplyTeamPlace  -- the team's places for the place chosen (below)
 local editing      -- the key of the event changed, or nil for a new one
 local madeThere    -- it was made in the game's calendar: only what the calendar keeps changes
 local chosen = { hour = DEFAULT_HOUR, minute = 0 }  -- { ty, ii (its place), day (days from today), hour, minute }
@@ -465,163 +464,63 @@ local function Save()
 end
 
 -- The place ---------------------------------------------------------------------------------
--- A box to type in, which searches the places of the event's type and
--- lists those found under it; the arrow beside it lists them all. A click
--- on one, or Enter for the first, picks it. Leaving the box without
--- picking one puts back the one picked before.
-
-local function ShowPlaceText()
-    form.PlaceBox:SetText(UI.PlaceName(chosen.ii) or "")
-end
-
-local function HidePlaces()
-    form.PlaceList:Hide()
-    ShowPlaceText()
-end
-
-local function ShowPlaces(text)
-    local elements = {}
-    for _, place in ipairs(UI.FindPlaces(chosen.ty, text)) do
-        elements[#elements + 1] = { place = place }
-    end
-    local list = form.PlaceList
-    list.elements = elements
-    list.ScrollBox:SetDataProvider(CreateDataProvider(elements))
-    list.Empty:SetShown(#elements == 0)
-    list:Show()
-end
-
-local function PickPlace(place)
-    chosen.ii = place.id
-    form.PlaceList:Hide()
-    ShowPlaceText()
-    form.PlaceBox:ClearFocus()
-    ApplyTeamRaid()
-end
-
-local function InitPlaceRow(row, element)
-    if not row.Text then
-        row.Text = row:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
-        row.Text:SetPoint("LEFT", 6, 0)
-        row.Text:SetPoint("RIGHT", -6, 0)
-        row.Text:SetJustifyH("LEFT")
-        row.Text:SetWordWrap(false)
-        local highlight = row:CreateTexture(nil, "HIGHLIGHT")
-        highlight:SetAllPoints()
-        highlight:SetColorTexture(1, 1, 1, 0.15)
-        row:SetScript("OnClick", function(self)
-            PickPlace(self.place)
-        end)
-    end
-    row.place = element.place
-    local text = element.place.name
-    if element.place.level > 0 then
-        text = ("%s |cff888888(%d)|r"):format(text, element.place.level)
-    end
-    row.Text:SetText(text)
-end
-
+-- The place: a box to type in, which searches the places of the event's
+-- type (UI.PlacePicker, as a team's schedule has it); with a team chosen,
+-- those of its schedule first.
 local function CreatePlaceRow()
     form.PlaceLabel = Label(L["Instance"], LEFT, -116)
-    local box = Place(Box(214, 64), LEFT + BOX_INSET, -133)
-    form.PlaceBox = box
-    box:SetScript("OnTextChanged", function(self, userInput)
-        if userInput then
-            ShowPlaces(self:GetText())
-        end
-    end)
-    box:SetScript("OnEditFocusGained", function(self)
-        self:HighlightText()
-        ShowPlaces("")
-    end)
-    box:SetScript("OnEnterPressed", function(self)
-        local first = UI.FindPlaces(chosen.ty, self:GetText())[1]
-        if first then
-            PickPlace(first)
-        else
-            HidePlaces()
-            self:ClearFocus()
-        end
-    end)
-    box:SetScript("OnEscapePressed", function(self)
-        HidePlaces()
-        self:ClearFocus()
-    end)
-    -- Left for somewhere else: the list goes, unless a click on it is on
-    -- its way.
-    box:SetScript("OnEditFocusLost", function()
-        C_Timer.After(0.2, function()
-            if form.PlaceList:IsShown() and not form.PlaceList:IsMouseOver() then
-                HidePlaces()
+    local picker = UI.PlacePicker(form, 214, 250, {
+        Types = function()
+            return { chosen.ty }
+        end,
+        Chosen = function()
+            return chosen.ii
+        end,
+        Pick = function(place)
+            chosen.ii = place.id
+            UpdatePortrait()
+            ApplyTeamPlace()
+        end,
+        First = function()
+            local team = chosen.tq and ns.Teams.Get(chosen.tq)
+            local ids = {}
+            for _, line in ipairs(team and team.e or {}) do
+                if line.ii then
+                    ids[line.ii] = true
+                end
             end
-        end)
-    end)
+            return ids
+        end,
+    })
+    Place(picker.Box, LEFT + BOX_INSET, -133)
+    form.PlacePicker = picker
+    form.PlaceBox, form.PlaceArrow, form.PlaceList = picker.Box, picker.Arrow, picker.List
+end
 
-    local arrow = CreateFrame("Button", nil, form)
-    arrow:SetSize(24, 24)
-    arrow:SetPoint("LEFT", box, "RIGHT", 2, 0)
-    arrow:SetNormalTexture("Interface\\ChatFrame\\UI-ChatIcon-ScrollDown-Up")
-    arrow:SetPushedTexture("Interface\\ChatFrame\\UI-ChatIcon-ScrollDown-Down")
-    arrow:SetDisabledTexture("Interface\\ChatFrame\\UI-ChatIcon-ScrollDown-Disabled")
-    arrow:SetHighlightTexture("Interface\\Buttons\\UI-Common-MouseHilight", "ADD")
-    arrow:SetScript("OnClick", function()
-        if form.PlaceList:IsShown() then
-            HidePlaces()
-        else
-            ShowPlaces("")
-        end
-    end)
-    form.PlaceArrow = arrow
-
-    local list = CreateFrame("Frame", nil, form, "TooltipBackdropTemplate")
-    list:SetSize(250, PLACE_ROW * PLACE_ROWS + 12)
-    list:SetPoint("TOPLEFT", box, "BOTTOMLEFT", -BOX_INSET, -2)
-    list:SetFrameStrata("FULLSCREEN_DIALOG")
-    list:EnableMouse(true)
-    local background = list:CreateTexture(nil, "BACKGROUND", nil, -8)
-    background:SetPoint("TOPLEFT", 3, -3)
-    background:SetPoint("BOTTOMRIGHT", -3, 3)
-    background:SetColorTexture(0.06, 0.06, 0.08, 1)
-    local scrollBox = CreateFrame("Frame", nil, list, "WowScrollBoxList")
-    scrollBox:SetPoint("TOPLEFT", 6, -6)
-    scrollBox:SetPoint("BOTTOMRIGHT", -20, 6)
-    local scrollBar = CreateFrame("EventFrame", nil, list, "MinimalScrollBar")
-    scrollBar:SetPoint("TOPLEFT", scrollBox, "TOPRIGHT", 4, 0)
-    scrollBar:SetPoint("BOTTOMLEFT", scrollBox, "BOTTOMRIGHT", 4, 0)
-    local view = CreateScrollBoxListLinearView(0, 0, 0, 0, 0)
-    view:SetElementExtent(PLACE_ROW)
-    view:SetElementInitializer("Button", InitPlaceRow)
-    ScrollUtil.InitScrollBoxListWithScrollBar(scrollBox, scrollBar, view)
-    list.ScrollBox = scrollBox
-    list.Empty = list:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
-    list.Empty:SetPoint("CENTER")
-    list.Empty:SetText(L["Nothing found."])
-    list:Hide()
-    form.PlaceList = list
+-- The window's icon: the place's, else the type's (UI.EventIcon), as the
+-- event's view and its row show it; it changes with the place picked.
+UpdatePortrait = function()
+    form:SetPortraitToAsset(UI.EventIcon(chosen.ty, chosen.ii))
 end
 
 -- The place's row follows the type: its label, and nothing to pick for a
--- meeting or another event. So does the window's icon: the type's, as the
--- event's view and its row show it.
+-- meeting or another event. So does the window's icon.
 UpdatePlace = function()
-    form:SetPortraitToAsset(UI.TYPE_ICONS[chosen.ty] or UI.TYPE_ICONS[Events.OTHER])
+    UpdatePortrait()
     local pvp = chosen.ty == Events.PVP
     local any = #UI.PlacesFor(chosen.ty) > 0 and not madeThere
     form.PlaceLabel:SetText(pvp and L["Battleground"] or L["Instance"])
-    form.PlaceBox:SetEnabled(any)
-    form.PlaceBox:SetAlpha(any and 1 or 0.5)
-    form.PlaceArrow:SetEnabled(any)
-    form.PlaceList:Hide()
-    ShowPlaceText()
+    form.PlacePicker.SetEnabled(any)
+    form.PlacePicker.Refresh()
 end
 
 -- The rows the place's list shows, for the tests.
 function EventForm.PlaceRows()
-    return form.PlaceList:IsShown() and form.PlaceList.elements or {}
+    return form.PlacePicker.Rows()
 end
 
 function EventForm.PickPlace(place)
-    PickPlace(place)
+    form.PlacePicker.Pick(place)
 end
 
 local function UpdateLimit()
@@ -638,26 +537,42 @@ local function UpdateLimit()
 end
 
 -- The team ----------------------------------------------------------------------------------
--- A new event may be for one of the guild's raid teams (Teams.lua). Picking
--- it proposes its next raid day at its hour, and level 60; then the raid
--- chosen, if the team keeps places for it, gets them, and an empty title
--- the raid's name (as does the next raid chosen, while the title is still
--- the one put there).
+-- A new event may be for one of the guild's teams (Teams.lua): those that
+-- do events of its type (raids, dungeons, PvP), any for a meeting or
+-- another event. Picking one proposes the next line of its schedule for
+-- that type (its day, hour and place, what it has of them; for a meeting
+-- or another event, any line, and its place's type), and level 60; then
+-- the place chosen, if the team's schedule has it, gets its places, a
+-- dungeon its level, and an empty title the place's name (as does the next
+-- place chosen, while the title is still the one put there). The team's
+-- places come first in the place's list.
 
 local autoTitle  -- the title the form put in, while it is still there
 
-function ApplyTeamRaid()
+-- Whether the team may be picked for an event of the type chosen.
+local function TeamFits(team)
+    return not ns.Teams.IsKind(chosen.ty) or ns.Teams.Does(team, chosen.ty)
+end
+
+function ApplyTeamPlace()
     local team = chosen.tq and ns.Teams.Get(chosen.tq)
     if not team then
         return
     end
-    local slots = chosen.ii and team.r[chosen.ii]
+    -- The places of the place's next line in the team's schedule.
+    local line = chosen.ii and ns.Teams.NextLine(team, chosen.ii)
+    local slots = line and line.sl
     if slots then
         form.Limit:SetChecked(true)
         form.Tanks:SetText(tostring(slots.t))
         form.Healers:SetText(tostring(slots.h))
         form.Damage:SetText(tostring(slots.d))
         UpdateLimit()
+    end
+    -- A dungeon's own level (the one the Group Finder suggests).
+    local place = chosen.ty == Events.DUNGEON and chosen.ii and UI.FindPlace(chosen.ii)
+    if place and place.level > 0 then
+        form.MinLevel:SetText(tostring(place.level))
     end
     local title = strtrim(form.TitleBox:GetText() or "")
     local name = chosen.ii and UI.PlaceName(chosen.ii)
@@ -672,28 +587,38 @@ local function ApplyTeam()
     if not team then
         return
     end
-    local start = ns.Teams.NextStart(team)
-    if start then
-        local date = Events.DateOf(start)
-        chosen.day = math.max(math.floor((start - Today()) / 86400), 0)
-        chosen.hour, chosen.minute = date.hour, date.minute
-        ShowTime()
-        UpdateDayButton()
+    -- The next line of its schedule for the type chosen (one of its kinds):
+    -- its place of that type, or none; for a meeting or another, any.
+    local typed = ns.Teams.IsKind(chosen.ty)
+    local function Fits(line)
+        return not line.ii or UI.PlaceType(line.ii) == chosen.ty
     end
+    local line, start = ns.Teams.NextLine(team, nil, nil, typed and Fits or nil)
+    if start then
+        chosen.day = math.max(math.floor((start - Today()) / 86400), 0)
+    end
+    if line and line.tm then
+        chosen.hour, chosen.minute = math.floor(line.tm / 60), line.tm % 60
+    end
+    ShowTime()
+    UpdateDayButton()
     form.MinLevel:SetText(tostring(ns.Teams.LEVEL))
-    -- One of its raids, if it keeps any and none of them is chosen.
-    if next(team.r) and not (chosen.ty == Events.RAID and chosen.ii and team.r[chosen.ii]) then
-        local first
-        for place in pairs(team.r) do
-            if not first or (UI.PlaceName(place) or "") < (UI.PlaceName(first) or "") then
-                first = place
+    -- With no place on that line, the first such of its schedule, unless
+    -- one of its places is chosen already.
+    local place = line and line.ii
+    if not place and not (chosen.ii and ns.Teams.HasPlace(team, chosen.ii) and UI.PlaceType(chosen.ii) == chosen.ty) then
+        for _, other in ipairs(team.e) do
+            if not place and other.ii and (not typed or Fits(other)) then
+                place = other.ii
             end
         end
-        chosen.ty, chosen.ii = Events.RAID, first
+    end
+    if place then
+        chosen.ty, chosen.ii = UI.PlaceType(place) or chosen.ty, place
         form.Type:GenerateMenu()
         UpdatePlace()
     end
-    ApplyTeamRaid()
+    ApplyTeamPlace()
 end
 
 local function CreateTeamRow()
@@ -705,12 +630,14 @@ local function CreateTeamRow()
             chosen.tq = nil
         end)
         for _, team in ipairs(ns.Teams.List()) do
-            root:CreateRadio(team.n, function()
-                return chosen.tq == team.id
-            end, function()
-                chosen.tq = team.id
-                ApplyTeam()
-            end)
+            if TeamFits(team) then
+                root:CreateRadio(team.n, function()
+                    return chosen.tq == team.id
+                end, function()
+                    chosen.tq = team.id
+                    ApplyTeam()
+                end)
+            end
         end
     end)
 end
@@ -747,7 +674,16 @@ local function Create()
                 local first = UI.PlacesFor(eventType)[1]
                 chosen.ii = first and first.id or nil
                 UpdatePlace()
-                ApplyTeamRaid()
+                -- The team chosen, if it does events of that type, proposes
+                -- its schedule for them; else it goes. It stays, as it is,
+                -- for a meeting or another event.
+                local team = chosen.tq and ns.Teams.Get(chosen.tq)
+                if team and not TeamFits(team) then
+                    chosen.tq = nil
+                    form.Team:GenerateMenu()
+                elseif team and ns.Teams.IsKind(eventType) then
+                    ApplyTeam()
+                end
             end)
         end
     end)

@@ -12,7 +12,7 @@
 ## Notes-zhCN: 在公会窗口的标签页中组织公会的团队副本、地下城和活动，并与游戏日历关联：按职责报名并附注、确认、每周活动和提醒。
 ## Notes-zhTW: 在公會視窗的標籤頁中安排公會的團隊副本、地城和活動，並與遊戲行事曆連動：依職責報名並附註、確認、每週活動與提醒。
 ## Author: Nedyar
-## Version: 0.1.0
+## Version: 0.2.0
 ## Dependencies: LibGuildSync
 ## SavedVariables: GuildRaidsEventsDB
 ## IconTexture: Interface\Icons\INV_Misc_Head_Dragon_01

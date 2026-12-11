@@ -1,9 +1,11 @@
 # Changelog
 
-## Unreleased
+## 0.2.0 - Teams
 
-- **Raid teams**: a Teams subtab with the guild's raid teams, each with its members in three columns by role, its starters above and its bench below, as an event's view has them. Officers make and delete teams; officers, a team's leaders (marked as an event's organizer) and its moderators add members by name, move them by dragging, and change them from their name's menu; officers and leaders name leaders and moderators. A team may have days, an hour and raids, each with its places per role.
-- **Events of a team's**: picking a team in New event proposes its next raid day at its hour, level 60, its raid's places, and the raid's name as the title. The event's view says whose it is, and which of the team have not answered yet; the team's leaders and moderators become the event's moderators once they sign up, in the game's calendar too.
+- **Teams**: a Teams subtab with the guild's teams, each doing raids, dungeons or PvP (one or more), with its members in three columns by role, its starters above and its bench below, as an event's view has them. Officers make and delete teams; officers, a team's leaders (marked as an event's organizer) and its moderators add members by name (the guild's members suggested as they type), move them by dragging, and change them from their name's menu; officers and leaders name leaders and moderators. A team may have a schedule: a table of lines, each with any of a place of its kinds (typed to search them, as in New event; with its places per role, at first as many as the place takes, a tank, a healer and three damage for a dungeon), a weekday and an hour; a raid may be on several lines.
+- **Events of a team's**: New event lists the teams that do events of its type (any for a meeting or another event); picking one proposes the next line of its schedule for that type (its day, hour and place), level 60 (a dungeon's own level), the line's places, and the place's name as the title, and lists the team's places first. The team's members sign up with the role they have in the team, unless they choose another for the event: from the event's view, and in the game's calendar too, with the addon or without it (the organizer too, if in the team). The event's view says whose it is, and which of the team have not answered yet; the team's leaders and moderators become the event's moderators once they sign up, in the game's calendar too.
+- **Place icons**: every raid, dungeon and battleground of the Group Finder has its own icon (the game's: a boss's, or the zone's where it is), on the event's row, at the top of its view, and in the event's window as the place is picked; meetings and other events keep their type's.
+- **Role icons**: the group finder's tank, healer and damage icons head the columns of an event's and a team's sign-ups, and stand before each number of a team's places.
 
 ## 0.1.0 - First version
 

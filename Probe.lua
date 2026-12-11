@@ -21,6 +21,11 @@
 --
 -- It is meant for the addon's author, so it is in English and not
 -- translated.
+--
+-- /gevents probe icons: a window with every place of the Group Finder's
+-- lists (UI.PlacesFor) and the icon UI.PlaceIcon gives it, with its
+-- activity ID, map and level; "no icon" in red for one with none, and
+-- "missing" for one the game has no file of (GetFileIDFromPath).
 local _, ns = ...
 local Plain = ns.Plain
 
@@ -733,7 +738,82 @@ local function CreateWindow()
     window.Edit = edit
 end
 
-function Probe.Command()
+-- The places' icons ---------------------------------------------------------------------------
+
+local iconsWindow
+local ICON_COLUMNS, ICON_CELL_WIDTH, ICON_CELL_HEIGHT = 5, 184, 42
+
+local function ShowIcons()
+    local UI = ns.UI
+    local places = {}
+    for _, eventType in ipairs({ 0, 1, 2 }) do
+        for _, place in ipairs(UI.PlacesFor(eventType)) do
+            places[#places + 1] = place
+        end
+    end
+    local rows = math.ceil(#places / ICON_COLUMNS)
+    if not iconsWindow then
+        iconsWindow = CreateFrame("Frame", "GuildRaidsEventsIconProbe", UIParent, "BasicFrameTemplateWithInset")
+        iconsWindow:SetPoint("CENTER")
+        iconsWindow:SetFrameStrata("DIALOG")
+        iconsWindow:SetMovable(true)
+        iconsWindow:EnableMouse(true)
+        iconsWindow:RegisterForDrag("LeftButton")
+        iconsWindow:SetScript("OnDragStart", iconsWindow.StartMoving)
+        iconsWindow:SetScript("OnDragStop", iconsWindow.StopMovingOrSizing)
+        tinsert(UISpecialFrames, iconsWindow:GetName())
+        iconsWindow.Title = iconsWindow:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+        iconsWindow.Title:SetPoint("TOP", 0, -5)
+        iconsWindow.Title:SetText("Places' icons")
+        iconsWindow.cells = {}
+    end
+    iconsWindow:SetSize(ICON_COLUMNS * ICON_CELL_WIDTH + 24, rows * ICON_CELL_HEIGHT + 44)
+    for index, place in ipairs(places) do
+        local cell = iconsWindow.cells[index]
+        if not cell then
+            cell = CreateFrame("Frame", nil, iconsWindow)
+            cell:SetSize(ICON_CELL_WIDTH, ICON_CELL_HEIGHT)
+            cell.Icon = cell:CreateTexture(nil, "ARTWORK")
+            cell.Icon:SetSize(36, 36)
+            cell.Icon:SetPoint("LEFT", 2, 0)
+            cell.Name = cell:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+            cell.Name:SetPoint("TOPLEFT", cell.Icon, "TOPRIGHT", 4, -2)
+            cell.Name:SetPoint("RIGHT", -2, 0)
+            cell.Name:SetJustifyH("LEFT")
+            cell.Name:SetWordWrap(false)
+            cell.Info = cell:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
+            cell.Info:SetPoint("BOTTOMLEFT", cell.Icon, "BOTTOMRIGHT", 4, 2)
+            cell.Info:SetPoint("RIGHT", -2, 0)
+            cell.Info:SetJustifyH("LEFT")
+            iconsWindow.cells[index] = cell
+        end
+        cell:ClearAllPoints()
+        cell:SetPoint("TOPLEFT", 12 + ((index - 1) % ICON_COLUMNS) * ICON_CELL_WIDTH,
+            -30 - math.floor((index - 1) / ICON_COLUMNS) * ICON_CELL_HEIGHT)
+        local icon = UI.PlaceIcon(place.id)
+        local missing = icon and GetFileIDFromPath and not GetFileIDFromPath(icon)
+        cell.Icon:SetTexture(icon or nil)
+        cell.Name:SetText(place.name)
+        local info = ("%d  map %s  lvl %d"):format(place.id, tostring(place.map), place.level)
+        if not icon then
+            info = info .. "  |cffff4040no icon|r"
+        elseif missing then
+            info = info .. "  |cffff4040missing|r"
+        end
+        cell.Info:SetText(info)
+        cell:Show()
+    end
+    for index = #places + 1, #iconsWindow.cells do
+        iconsWindow.cells[index]:Hide()
+    end
+    iconsWindow:Show()
+end
+
+function Probe.Command(rest)
+    if strtrim(rest or ""):lower() == "icons" then
+        ShowIcons()
+        return
+    end
     if not window then
         CreateWindow()
     end

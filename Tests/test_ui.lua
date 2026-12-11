@@ -186,6 +186,9 @@ H.check(orgView.Delete:GetText() == "Delete event" and orgView.Delete._point[2] 
     and orgView.Edit._point[2] == orgView.Delete, "Delete event left of Back, Edit left of it")
 local healer = Names(orgView, 2)[1]
 H.check(healer.signUp ~= nil and healer.signUp.guid == member.guid, "the member's sign-up is in the healers' column")
+local healersHeader = orgView.Columns[2].Header:GetText()
+H.check(orgView.Columns[2].RoleIcon:GetAtlas() == "groupfinder-icon-role-micro-heal" and healersHeader:find("Healers 1", 1, true) == 1,
+    "headed by its role's icon, its name and how many: " .. healersHeader)
 organizer.contextMenu = nil
 H.Click(healer)
 H.eq(organizer.contextMenu, nil, "a left click opens nothing")
@@ -428,6 +431,8 @@ H.MenuEntry(H.MenuOf(form.Type), "Dungeon").setSelected()
 form.PlaceBox:SetText("scholo")
 form.PlaceBox._scripts.OnEnterPressed(form.PlaceBox)
 H.eq(form.PlaceBox:GetText(), "Scholomance", "Enter picks the first found")
+H.eq(form._portrait, "Interface\\Icons\\achievement_zone_westernplaguelands_01",
+    "the window's icon: the place picked's (Scholomance: Western Plaguelands)")
 form.TitleBox:SetText("Scholomance")
 H.MenuEntry(H.MenuOf(form.Hour), "20").setSelected()
 H.MenuEntry(H.MenuOf(form.Minute), "35").setSelected()
@@ -443,6 +448,19 @@ for _, event in ipairs(ns.Events.List("upcoming")) do
 end
 H.check(scholo ~= nil and scholo.ty == 1 and scholo.ci ~= 0, "the new event, a dungeon, is in the calendar")
 H.eq(scholo and scholo.ii, 797, "with the dungeon picked")
+local scholoRow = {}
+setmetatable(scholoRow, getmetatable(H.NewObject(organizer, "Frame")))
+for k, v in pairs(H.NewObject(organizer, "Frame")) do
+    scholoRow[k] = v
+end
+ns.EventList.InitRow(scholoRow, { event = scholo })
+H.eq(scholoRow.Icon._texture, "Interface\\Icons\\achievement_zone_westernplaguelands_01", "its row has its place's icon")
+ns.EventView.Open(scholo.key)
+H.eq(page.View.Icon._texture, "Interface\\Icons\\achievement_zone_westernplaguelands_01", "and so has its view")
+ns.EventView.Close()
+ns.EventForm.Open(scholo.key)
+H.eq(form._portrait, "Interface\\Icons\\achievement_zone_westernplaguelands_01", "and the form, when it is changed")
+form:Hide()
 local when = scholo and ns.Events.DateOf(scholo.tm)
 H.check(when and when.day == picked.day and when.month == picked.month and when.hour == 20 and when.minute == 35,
     "on the day picked, at the time picked")
@@ -948,33 +966,141 @@ local teamID = ns.TeamsView.Selected()
 H.check(teamID ~= nil and teamSettings:IsShown() and teamSettings.Name:GetText() == "New team",
     "New team makes one, and opens its settings to name it")
 teamSettings.Name:SetText("Thursday team")
-for _, check in ipairs(teamSettings.Days) do
-    if check.weekday == 5 or check.weekday == 1 then
-        check:SetChecked(true)
-        check._scripts.OnClick(check)
+local lines = teamSettings.Lines
+local function Pick(dropdown, text)
+    H.MenuEntry(H.MenuOf(dropdown), text).setSelected()
+end
+-- A raid typed in a line's box (part of its name, any case), and Enter:
+-- the first found.
+local function PickRaid(row, text)
+    local box = row.Raid.Box
+    box._scripts.OnEditFocusGained(box)
+    box:SetText(text)
+    box._scripts.OnTextChanged(box, true)
+    box._scripts.OnEnterPressed(box)
+end
+local function PlacesOf(row)
+    return ("%s/%s/%s"):format(row.Tanks:GetText(), row.Healers:GetText(), row.Damage:GetText())
+end
+H.check(not lines[1]:IsShown(), "a new team has no schedule")
+for _ = 1, 4 do
+    H.Click(teamSettings.AddLine)
+end
+H.check(lines[4]:IsShown() and not lines[5]:IsShown() and lines[1].Raid.Box:GetText() == "-" and lines[1].Day:GetText() == "-"
+    and lines[1].Hour:GetText() == "-" and not lines[1].Minute:IsShown() and not lines[1].Tanks:IsShown(),
+    "Add a line: a line with nothing yet, its places and minutes hidden")
+-- Zul'Gurub on Thursday at 21:30, with 15 damage dealers.
+lines[1].Raid.Box._scripts.OnEditFocusGained(lines[1].Raid.Box)
+local raidRows = lines[1].Raid.Rows()
+H.check(#raidRows > 2 and raidRows[1].none and raidRows[2].place ~= nil, "its raid's box lists \"-\", then every raid")
+lines[1].Raid.Box:SetText("ZUL")
+lines[1].Raid.Box._scripts.OnTextChanged(lines[1].Raid.Box, true)
+raidRows = lines[1].Raid.Rows()
+H.check(#raidRows == 1 and raidRows[1].place.name == "Zul'Gurub", "typing searches them, in any case, without the \"-\"")
+lines[1].Raid.Box._scripts.OnEnterPressed(lines[1].Raid.Box)
+H.check(lines[1].Raid.Box:GetText() == "Zul'Gurub" and not lines[1].Raid.List:IsShown(), "Enter picks the first found")
+H.check(lines[1].Tanks:IsShown() and PlacesOf(lines[1]) == "2/5/13", "a raid chosen: places as many as it takes (20)")
+lines[1].Damage:SetText("15")
+Pick(lines[1].Day, "Thursday")
+Pick(lines[1].Hour, "21")
+H.check(lines[1].Minute:IsShown() and lines[1].Minute:GetText() == "00", "an hour chosen: its minutes too")
+Pick(lines[1].Minute, "30")
+-- Zul'Gurub again, on Sunday at 18:00.
+PickRaid(lines[2], "gurub")
+Pick(lines[2].Day, "Sunday")
+Pick(lines[2].Hour, "18")
+-- Onyxia, taken out again; the fourth line left empty.
+lines[3].Raid.Box._scripts.OnEditFocusGained(lines[3].Raid.Box)
+for _, element in ipairs(lines[3].Raid.Rows()) do
+    if element.place and element.place.name == "Onyxia's Lair" then
+        lines[3].Raid.Pick(element.place)
     end
 end
-H.MenuEntry(H.MenuOf(teamSettings.Hour), "21").setSelected()
-H.MenuEntry(H.MenuOf(teamSettings.Minute), "30").setSelected()
-H.MenuEntry(H.MenuOf(teamSettings.AddRaid), "Zul'Gurub").callback()
-H.check(teamSettings.Raids[1]:IsShown() and teamSettings.Raids[1].Name:GetText() == "Zul'Gurub", "a raid added")
-teamSettings.Raids[1].Damage:SetText("15")
+H.check(lines[3].Raid.Box:GetText() == "Onyxia's Lair", "or one picked from the list")
+lines[3].Raid.Box:SetText("nothing like it")
+lines[3].Raid.Box._scripts.OnTextChanged(lines[3].Raid.Box, true)
+H.check(lines[3].Raid.List.Empty:IsShown(), "it says when nothing is found")
+lines[3].Raid.Box._scripts.OnEscapePressed(lines[3].Raid.Box)
+H.check(lines[3].Raid.Box:GetText() == "Onyxia's Lair" and not lines[3].Raid.List:IsShown(), "Escape puts back the raid picked")
+H.check(PlacesOf(lines[3]) == "4/10/26", "Onyxia's: as many as it takes (40)")
+H.check(PlacesOf(lines[1]) == "2/5/15" and lines[1].Day:GetText() == "Thursday" and lines[1].Hour:GetText() == "21"
+    and lines[1].Minute:GetText() == "30" and lines[2].Day:GetText() == "Sunday", "each line keeps its own")
+H.Click(lines[3].Remove)
+H.check(lines[3]:IsShown() and not lines[4]:IsShown() and lines[3].Raid.Box:GetText() == "-" and PlacesOf(lines[1]) == "2/5/15",
+    "its cross takes a line out, the others kept as typed")
 H.Click(teamSettings.Save)
 world:RunFor(1)
 local team = Teams.Get(teamID)
-H.check(not teamSettings:IsShown() and team.n == "Thursday team" and Teams.RaidsOn(team, 5) and Teams.RaidsOn(team, 1)
-    and not Teams.RaidsOn(team, 2) and team.h == 21 and team.mi == 30, "saved: its name, days and hour")
-H.check(team.r[836] and team.r[836].t == 2 and team.r[836].h == 3 and team.r[836].d == 15, "and its raid with its places")
-H.check(teamsView.Title:GetText() == "Thursday team" and teamsView.Info:GetText():find("21:30", 1, true)
-    and teamsView.Info:GetText():find("Zul'Gurub (2/3/15)", 1, true), "shown with them")
-teamsView.Add:SetText("Nobody Here")
+H.check(not teamSettings:IsShown() and team.n == "Thursday team" and ns.Same(team.e, {
+    { ii = 836, sl = { t = 2, h = 5, d = 15 }, wd = 5, tm = 21 * 60 + 30 },
+    { ii = 836, sl = { t = 2, h = 5, d = 13 }, wd = 1, tm = 18 * 60 } }),
+    "saved: its name and its lines, the empty one left out")
+H.check(teamsView.Title:GetText() == "Thursday team" and teamsView.Info:GetText()
+    == ("Zul'Gurub (%s) Thursday 21:30  ·  Zul'Gurub (%s) Sunday 18:00"):format(ns.UI.PlacesText({ t = 2, h = 5, d = 15 }),
+        ns.UI.PlacesText({ t = 2, h = 5, d = 13 })), "shown with them, the places with their roles' icons")
+H.check(teamsView.Columns[1].RoleIcon:GetAtlas() == "groupfinder-icon-role-micro-tank" and teamsView.Columns[1].Header:GetText() == "Tanks 0"
+    and teamsView.Columns[3].RoleIcon:GetAtlas() == "groupfinder-icon-role-micro-dps" and teamsView.Columns[3].Header:GetText() == "Damage 0",
+    "each column headed by its role's icon")
+H.check(teamSettings.RoleIcons[2]:GetText() == "|A:groupfinder-icon-role-micro-heal:26:26:0:0|a",
+    "in the settings, the roles' icons over the places")
+ns.TeamsView.OpenSettings(teamID)
+H.check(lines[2]:IsShown() and not lines[3]:IsShown() and lines[1].Day:GetText() == "Thursday" and lines[1].Minute:GetText() == "30"
+    and PlacesOf(lines[1]) == "2/5/15", "the settings open again as saved")
+PickRaid(lines[2], "")
+H.check(not lines[2].Tanks:IsShown() and lines[2].Raid.Box:GetText() == "-" and lines[2].Day:GetText() == "Sunday",
+    "\"-\" (Enter with nothing typed): no raid, no places, the day kept")
+H.Click(teamSettings.Cancel)
+H.check(#Teams.Get(teamID).e == 2 and Teams.Get(teamID).e[2].ii == 836, "Cancel changes nothing")
+local suggestions = teamsView.Suggestions
+local function Type(text)
+    teamsView.Add:SetText(text)
+    teamsView.Add._scripts.OnTextChanged(teamsView.Add, true)
+end
+local function Suggested()
+    local names = {}
+    for _, row in ipairs(suggestions.Rows) do
+        if row:IsShown() then
+            names[#names + 1] = (row.Selected:IsShown() and "*" or "") .. row.match.name
+        end
+    end
+    return table.concat(names, ", ")
+end
+Type("Nobody Here")
+H.check(not suggestions:IsShown(), "no suggestions for a name nobody has")
 teamsView.Add._scripts.OnEnterPressed(teamsView.Add)
-H.eq(teamsView.AddError:GetText(), "No guild member is called Nobody Here.", "a name nobody has")
-teamsView.Add:SetText("member name")
-teamsView.Add._scripts.OnEnterPressed(teamsView.Add)
+H.eq(teamsView.AddError:GetText(), "No guild member is called Nobody Here.", "and Enter says so")
+Type("na")
+H.eq(Suggested(), "*Maker Name, Member Name, Organizer Name", "typing: the guild's members with a word that starts with it, by name")
+Type("AME")
+H.eq(Suggested(), "*Maker Name, Member Name, Organizer Name", "in any case, and inside a word too")
+Type("mem")
+H.eq(Suggested(), "*Member Name", "fewer as they type, the first chosen")
+Type("NAME")
+teamsView.Add._scripts.OnArrowPressed(teamsView.Add, "DOWN")
+H.eq(Suggested(), "Maker Name, *Member Name, Organizer Name", "the arrows choose another")
+teamsView.Add._scripts.OnArrowPressed(teamsView.Add, "UP")
+teamsView.Add._scripts.OnArrowPressed(teamsView.Add, "UP")
+H.eq(Suggested(), "Maker Name, Member Name, *Organizer Name", "round the end")
+Type("name")
+teamsView.Add._scripts.OnArrowPressed(teamsView.Add, "DOWN")
+H.Click(suggestions.Rows[2])
 team = Teams.Get(teamID)
 H.check(team.m[member.guid] and team.m[member.guid].ro == 3 and not team.m[member.guid].s,
-    "a member added by name, as a starter dealing damage")
+    "a click on one adds them, as a starter dealing damage")
+H.check(teamsView.Add:GetText() == "" and not suggestions:IsShown() and teamsView.AddError:GetText() == "",
+    "the box emptied, ready for the next")
+Type("na")
+H.eq(Suggested(), "*Maker Name, Organizer Name", "those in the team no longer suggested")
+teamsView.Add._scripts.OnEnterPressed(teamsView.Add)
+H.check(Teams.Get(teamID).m[maker] ~= nil and teamsView.Add:GetText() == "", "Enter adds the one chosen")
+Teams.SetMember(teamID, maker, nil)
+world:RunFor(1)
+Type("org")
+teamsView.Add._scripts.OnEscapePressed(teamsView.Add)
+H.check(not suggestions:IsShown(), "Escape hides them")
+teamsView.Add:SetText("")
+H.check(Teams.Get(teamID).m[maker] == nil, "(the one added by Enter taken out again)")
+H.eq(#ns.TeamsView.Suggestions(nil, "Name-Realm"), 3, "a realm typed is left out")
 world:RunFor(1)
 local memberName, memberRole, memberBench = TeamName(teamsView, member.guid)
 H.check(memberName ~= nil and memberRole == 3 and memberBench == false, "in the damage column's starters")
@@ -1017,12 +1143,13 @@ local teamForm = ns.EventForm.Frame()
 H.MenuEntry(H.MenuOf(teamForm.Team), "Thursday team").setSelected()
 local chosen = ns.EventForm.Chosen()
 local proposed = ns.Events.DateOf(ns.Events.Now() - ns.Events.Now() % 86400 + chosen.day * 86400)
-H.check(chosen.hour == 21 and chosen.minute == 30 and (proposed.weekday == 5 or proposed.weekday == 1),
-    "picking the team proposes its next raid day, at its hour")
+local thursday = proposed.weekday == 5
+H.check((thursday and chosen.hour == 21 and chosen.minute == 30) or (proposed.weekday == 1 and chosen.hour == 18 and chosen.minute == 0),
+    "picking the team proposes its schedule's next line: its day, at its hour")
 H.check(chosen.ty == 0 and chosen.ii == 836 and teamForm.TitleBox:GetText() == "Zul'Gurub",
     "and its raid, named in the title")
-H.check(teamForm.Limit:GetChecked() and teamForm.Tanks:GetText() == "2" and teamForm.Damage:GetText() == "15"
-    and teamForm.MinLevel:GetText() == "60", "with its places, and level 60")
+H.check(teamForm.Limit:GetChecked() and teamForm.Tanks:GetText() == "2" and teamForm.Damage:GetText() == (thursday and "15" or "13")
+    and teamForm.MinLevel:GetText() == "60", "with that line's places, and level 60")
 H.Click(teamForm.Save)
 world:RunFor(30)
 local teamEvent
@@ -1041,6 +1168,32 @@ ns.EventView.Open(teamEvent.key)
 H.check(orgView.Details:GetText():find("Team: Thursday team", 1, true) ~= nil, "its view says whose it is")
 H.check(orgView.Others:GetText():find("No answer yet:", 1, true) and orgView.Others:GetText():find("Member Name", 1, true)
     and orgView.Others:GetText():find("Raider Name", 1, true), "and which of the team have not answered")
+-- Signed up without a role chosen for it: the one each has in the team.
+world:WindowAnswer({ guid = raider }, teamEvent.ci, 6)
+world:RunFor(150)
+local raiderSignUp
+for _, signUp in ipairs(ns.Events.SignUps(ns.Events.Get(teamEvent.key))) do
+    if signUp.guid == raider then
+        raiderSignUp = signUp
+    end
+end
+H.check(raiderSignUp ~= nil and raiderSignUp.calendar and raiderSignUp.ro == 1,
+    "a member without the addon signs up in the calendar: a tank, as in the team")
+member.ns.Roles.Remember(1)
+member.ns.EventView.Open(teamEvent.key)
+local memberRoles = {}
+for _, entry in ipairs(H.MenuOf(memberPage.View.Role)) do
+    if entry.isSelected() then
+        memberRoles[#memberRoles + 1] = entry.text
+    end
+end
+H.eq(table.concat(memberRoles, ","), "Healer", "a member's own role to sign up with: theirs in the team (a healer), not their usual (tank)")
+member.ns.EventView.Close()
+world:WindowAnswer(member, teamEvent.ci, 6)
+world:RunFor(60)
+local memberAnswer = member.ns.Data.GetOwnRecord(false).su[teamEvent.key]
+H.check(memberAnswer and memberAnswer.st == 1 and memberAnswer.ro == 2,
+    "a member with the addon who signs up in the calendar: their addon takes it in with their team's role")
 H.check(member.ns.Events.Answer(teamEvent.key, 1, 2), "the team's leader signs up")
 world:RunFor(60)
 H.check(member.ns.Events.IsModerator(member.ns.Events.Get(teamEvent.key), member.guid),
@@ -1060,6 +1213,80 @@ H.check(leaderName ~= nil and leaderName.Text:GetText():find("UI-Group-LeaderIco
     "marked as the team's leader")
 ns.EventView.Close()
 Errors("an event of a team's")
+
+H.section("UI: a team of several kinds")
+ns.TeamsView.OpenSettings(teamID)
+local kinds = teamSettings.Kinds
+H.check(#kinds == 3 and kinds[1]:GetChecked() and not kinds[2]:GetChecked() and not kinds[3]:GetChecked()
+    and kinds[1].Label:GetText() == ns.UI.TypeName(0) and kinds[2].Label:GetText() == ns.UI.TypeName(1),
+    "a team does raids alone at first; its kinds in the game's words")
+local function TickKind(check, on)
+    check:SetChecked(on)
+    check._scripts.OnClick(check)
+end
+TickKind(kinds[2], true)
+H.Click(teamSettings.AddLine)
+lines[3].Raid.Box._scripts.OnEditFocusGained(lines[3].Raid.Box)
+local listed = {}
+for _, element in ipairs(lines[3].Raid.Rows()) do
+    listed[element.place and element.place.name or "-"] = true
+end
+H.check(listed["-"] and listed["Zul'Gurub"] and listed["Scholomance"] and not listed["Warsong Gulch"],
+    "dungeons ticked: a line lists raids and dungeons, no battleground")
+PickRaid(lines[3], "scholo")
+H.check(lines[3].Raid.Box:GetText() == "Scholomance" and PlacesOf(lines[3]) == "1/1/3",
+    "a dungeon on a line: places for a group of five")
+TickKind(kinds[1], false)
+H.check(lines[1].Raid.Box:GetText() == "-" and not lines[1].Tanks:IsShown() and lines[1].Day:GetText() == "Thursday"
+    and lines[3].Raid.Box:GetText() == "Scholomance", "raids taken out: so are the raids of its lines, their days kept")
+TickKind(kinds[2], false)
+H.Click(teamSettings.Save)
+H.check(teamSettings:IsShown() and teamSettings.Error:GetText() == "Tick at least one type.", "with no kind, it is not saved")
+H.Click(teamSettings.Cancel)
+H.check(Teams.Does(Teams.Get(teamID), 0) and not Teams.Does(Teams.Get(teamID), 1) and Teams.Get(teamID).e[1].ii == 836,
+    "Cancel changes nothing")
+ns.TeamsView.OpenSettings(teamID)
+TickKind(kinds[2], true)
+H.Click(teamSettings.AddLine)
+PickRaid(lines[3], "scholo")
+H.Click(teamSettings.Save)
+world:RunFor(30)
+local kindsTeam = Teams.Get(teamID)
+H.check(kindsTeam.k == 3 and kindsTeam.e[3] and kindsTeam.e[3].ii == 797 and ns.Same(kindsTeam.e[3].sl, { t = 1, h = 1, d = 3 }),
+    "saved: raids and dungeons, and the dungeon's line")
+H.eq(member.ns.Teams.Get(teamID).k, 3, "for everyone")
+
+-- New event: the team, for a dungeon.
+ns.EventForm.Open(nil)
+local function PickType(eventType)
+    H.MenuEntry(H.MenuOf(teamForm.Type), ns.UI.TypeName(eventType)).setSelected()
+end
+PickType(1)
+H.check(H.MenuEntry(H.MenuOf(teamForm.Team), "Thursday team") ~= nil, "a dungeon: the team, which does them, is in the list")
+H.MenuEntry(H.MenuOf(teamForm.Team), "Thursday team").setSelected()
+chosen = ns.EventForm.Chosen()
+H.check(chosen.ty == 1 and chosen.ii == 797 and teamForm.TitleBox:GetText() == "Scholomance"
+    and teamForm.MinLevel:GetText() == "55" and teamForm.Tanks:GetText() == "1" and teamForm.Damage:GetText() == "3",
+    "picking it: its dungeon's line, with the dungeon's level and places")
+PickType(2)
+H.check(ns.EventForm.Chosen().tq == nil and H.MenuEntry(H.MenuOf(teamForm.Team), "Thursday team") == nil,
+    "PvP, which it does not do: the team goes, and is not in the list")
+PickType(0)
+H.MenuEntry(H.MenuOf(teamForm.Team), "Thursday team").setSelected()
+chosen = ns.EventForm.Chosen()
+H.check(chosen.ty == 0 and chosen.ii == 836 and teamForm.MinLevel:GetText() == "60", "a raid: its raid's line, level 60")
+teamForm.PlaceBox._scripts.OnEditFocusGained(teamForm.PlaceBox)
+local placeRows = ns.EventForm.PlaceRows()
+H.check(#placeRows == 4 and placeRows[1].place.id == 836 and placeRows[2].divider and placeRows[3].place and placeRows[4].place,
+    "its raids first in the list of raids, a line under them, then the rest")
+teamForm.PlaceBox:SetText("zul")
+teamForm.PlaceBox._scripts.OnTextChanged(teamForm.PlaceBox, true)
+H.check(#ns.EventForm.PlaceRows() == 1, "no line when only its own are found")
+teamForm.PlaceBox._scripts.OnEnterPressed(teamForm.PlaceBox)
+PickType(3)
+H.check(ns.EventForm.Chosen().tq == teamID and ns.EventForm.Chosen().ty == 3, "a meeting: the team stays, the type as chosen")
+teamForm:Hide()
+Errors("a team of several kinds")
 
 H.section("UI: deleting a team")
 H.Click(page.SubTabs.Tabs[3])

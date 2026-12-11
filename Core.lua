@@ -27,7 +27,7 @@ Lib.Attach(ns, {
 -- release, it tells the guild it runs the last release (ANNOUNCE_AS): it
 -- keeps sharing with the members on it, who are not told to update to a
 -- version they cannot get yet. Set it to nil for the release.
-local ANNOUNCE_AS = "0.1.0"
+local ANNOUNCE_AS = nil
 if ANNOUNCE_AS then
     ns.VERSION_NUM = Lib.VersionNumber(ANNOUNCE_AS)
 end

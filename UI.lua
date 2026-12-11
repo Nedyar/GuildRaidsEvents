@@ -63,7 +63,9 @@ local function ReadPlaces()
         if name and not seen[eventType][name] then
             seen[eventType][name] = true
             local level = ns.Plain(info.minLevelSuggestion) or ns.Plain(info.minLevel) or 0
-            table.insert(places[eventType], { id = id, name = name, level = type(level) == "number" and level or 0 })
+            local map = ns.Plain(info.mapID)
+            table.insert(places[eventType], { id = id, name = name, level = type(level) == "number" and level or 0,
+                map = type(map) == "number" and map or nil })
         end
     end
     for eventType, list in pairs(places) do
@@ -77,8 +79,92 @@ local function ReadPlaces()
     table.insert(places[Events.PVP], 1, { id = UI.WORLD_PVP, name = L["World PvP"], level = 0 })
 end
 
--- The places an event type offers, { id, name, level }, the lowest level
--- first (an empty list for meetings and others).
+-- Each place's icon, by its instance's map (the same in every language;
+-- WoW Forever's Group Finder gives it, mapID): the game's own icons
+-- (Interface\Icons), names from a library of the game's icon files, five
+-- of them seen in game. A boss's for the classic dungeons and raids that
+-- have one; else the zone's where it is (Ragefire Chasm: Durotar), or one
+-- of its own (Ruins of Lordaeron: its tabard). Places that share a map
+-- (Blackrock Spire) may have their own by activity (PLACE_ICON_ACTIVITIES).
+UI.PLACE_ICONS = {
+    -- Dungeons.
+    [389] = "achievement_zone_durotar",                    -- Ragefire Chasm
+    [43] = "achievement_boss_mutanus_the_devourer",        -- Wailing Caverns
+    [36] = "achievement_boss_edwinvancleef",               -- The Deadmines
+    [33] = "achievement_boss_archmagearugal",              -- Shadowfang Keep
+    [48] = "achievement_boss_bazil_akumai",                -- Blackfathom Deeps
+    [34] = "achievement_boss_bazil_thredd",                -- The Stockade
+    [90] = "achievement_zone_dunmorogh",                   -- Gnomeregan
+    [47] = "achievement_boss_charlgarazorflank",           -- Razorfen Kraul
+    [189] = "achievement_zone_tirisfalglades_01",          -- Scarlet Monastery
+    [129] = "achievement_boss_amnennar_the_coldbringer",   -- Razorfen Downs
+    [70] = "achievement_boss_archaedas",                   -- Uldaman
+    [209] = "achievement_boss_chiefukorzsandscalp",        -- Zul'Farrak
+    [349] = "achievement_boss_princesstheradras",          -- Maraudon
+    [109] = "achievement_boss_shadeoferanikus",            -- Sunken Temple
+    [230] = "achievement_boss_emperordagranthaurissan",    -- Blackrock Depths
+    [229] = "achievement_boss_generaldrakkisath",          -- Blackrock Spire
+    [429] = "achievement_zone_feralas",                    -- Dire Maul
+    [289] = "achievement_zone_westernplaguelands_01",      -- Scholomance
+    [329] = "achievement_zone_easternplaguelands",         -- Stratholme
+    [3065] = "achievement_zone_ironforge",                 -- Hall of Thanes
+    [2999] = "inv_tabard_lordaeronc60_b_01",               -- Ruins of Lordaeron
+    [2998] = "achievement_zone_wetlands_01",               -- Excavation Site: Wetlands
+    [2959] = "spell_arcane_teleportdalaran",               -- City of Dalaran
+    [2970] = "achievement_zone_stranglethorn_01",          -- The Drowned City
+    [3039] = "inv_tabard_rivergladesc60_b_01",             -- Krol'dok Stronghold
+    [2994] = "achievement_zone_dustwallowmarsh",           -- Alcaz Prison
+    [2974] = "achievement_zone_azshara_01",                -- Blackmaw Hold
+    [3001] = "achievement_zone_ungorocrater_01",           -- Shaper's Terrace
+    [2784] = "achievement_zone_ashenvale_01",              -- Demon Fall Canyon
+    -- Raids.
+    [309] = "achievement_boss_hakkar",                     -- Zul'Gurub
+    [249] = "achievement_boss_onyxia",                     -- Onyxia's Lair
+    [409] = "achievement_boss_ragnaros",                   -- Molten Core
+    [469] = "achievement_boss_nefarion",                   -- Blackwing Lair
+    [509] = "achievement_boss_ossiriantheunscarred",       -- Ruins of Ahn'Qiraj
+    [531] = "achievement_boss_cthun",                      -- Temple of Ahn'Qiraj
+    [533] = "achievement_dungeon_naxxramas",               -- Naxxramas
+    [2791] = "inv_misc_head_dragon_blue",                  -- Storm Cliffs (Azuregos)
+    [2789] = "achievement_zone_blastedlands_01",           -- The Tainted Scar (Kazzak)
+    [2832] = "achievement_emeraldnightmare_dragonsofnightmare", -- Nightmare Grove
+    [2804] = "achievement_zone_silithus_01",               -- The Crystal Vale
+    [2875] = "achievement_raid_karazhan",                  -- Karazhan Crypts
+    [2856] = "inv_tabard_scarletcrusade_b_01",             -- Scarlet Enclave
+    [2981] = "inv_tabard_raidhyjalc60_b_01_green",         -- Hyjal Summit
+    [3052] = "inv_hand_1h_raidbarrowc60_d_01",             -- Barrow Caverns
+    -- Battlegrounds, and world PvP.
+    [489] = "achievement_bg_captureflag_wsg",              -- Warsong Gulch
+    [529] = "achievement_bg_takexflags_ab",                -- Arathi Basin
+    [30] = "achievement_bg_win_av_x_times",                -- Alterac Valley
+    [2997] = "inv_tabard_darkspearc60",                    -- Islas Lanza Negra (the Darkspear's)
+}
+UI.WORLD_PVP_ICON = "achievement_bg_killingblow_most"
+-- [activity ID] = icon, over its map's (WoW Forever's activity IDs, seen
+-- in game).
+UI.PLACE_ICON_ACTIVITIES = {
+    [812] = "achievement_boss_overlord_wyrmthalak",  -- Lower Blackrock Spire (Upper's is its map's)
+}
+
+-- An event's icon: its place's, as the form, the list and the event's view
+-- show it; its type's for one with no place (a meeting, another event) or
+-- a place the list has no icon for.
+function UI.EventIcon(eventType, place)
+    return place and UI.PlaceIcon(place) or UI.TYPE_ICONS[eventType] or UI.TYPE_ICONS[Events.OTHER]
+end
+
+-- A place's icon (a texture path), or nil for one the list has none for.
+function UI.PlaceIcon(id)
+    local name = id == UI.WORLD_PVP and UI.WORLD_PVP_ICON or UI.PLACE_ICON_ACTIVITIES[id]
+    if not name then
+        local place = UI.FindPlace(id)
+        name = place and place.map and UI.PLACE_ICONS[place.map]
+    end
+    return name and "Interface\\Icons\\" .. name or nil
+end
+
+-- The places an event type offers, { id, name, level, map }, the lowest
+-- level first (an empty list for meetings and others).
 function UI.PlacesFor(eventType)
     if not places then
         ReadPlaces()
@@ -101,6 +187,46 @@ function UI.PlaceName(id)
     local info = C_LFGList and ns.Try(C_LFGList.GetActivityInfoTable, id)
     local name = ns.CanRead(info) and ActivityName(info)
     return name or tostring(id)
+end
+
+-- How many players a place takes, as its Group Finder activity says
+-- (maxNumPlayers); nil when it does not say.
+function UI.PlaceSize(id)
+    local info = id and C_LFGList and ns.Try(C_LFGList.GetActivityInfoTable, id)
+    local size = ns.CanRead(info) and ns.Plain(info.maxNumPlayers)
+    return type(size) == "number" and size > 0 and size or nil
+end
+
+-- Places per role for a place of that size (10 when the game does not say
+-- it): a group of five or fewer (a dungeon), a tank, a healer and the rest
+-- damage (5: 1/1/3); bigger, a tank per ten players (two at least), a
+-- healer per four (rounded up), and the rest damage. 10: 2/3/5, 20:
+-- 2/5/13, 40: 4/10/26.
+function UI.DefaultPlaces(id)
+    local size = math.min(UI.PlaceSize(id) or 10, 3 * ns.Pack.LIMITS.slots)
+    if size <= 5 then
+        return { t = 1, h = 1, d = math.max(size - 2, 0) }
+    end
+    local tanks = math.max(2, math.floor(size / 10))
+    local healers = math.ceil(size / 4)
+    return { t = tanks, h = healers, d = math.min(math.max(size - tanks - healers, 0), ns.Pack.LIMITS.slots) }
+end
+
+-- A place of the lists (UI.PlacesFor): { id, name, level } and its event
+-- type; nil when it is in none.
+function UI.FindPlace(id)
+    for eventType in pairs(UI.CATEGORIES) do
+        for _, place in ipairs(UI.PlacesFor(eventType)) do
+            if place.id == id then
+                return place, eventType
+            end
+        end
+    end
+end
+
+function UI.PlaceType(id)
+    local _, eventType = UI.FindPlace(id)
+    return eventType
 end
 
 -- Text as a search compares it: in lower case, without the accents of
@@ -126,6 +252,202 @@ function UI.FindPlaces(eventType, text)
         end
     end
     return found
+end
+
+-- A place's box, as the event form and a team's schedule have it: typed to
+-- search the places of a type, those found listed under it; the arrow
+-- beside it lists them all. A click on one, or Enter for the first, picks
+-- it. Leaving the box without picking one puts back the one picked before.
+-- options: { Types() = the event types whose places it lists, in order,
+-- Chosen() = the place picked (an id, or nil), Pick(place) = picks one
+-- (nil: none), First() = optional, { [id] = true } of places listed first
+-- (a line under them, then the rest), none = with it, the list of them all
+-- starts with a row of that text that picks none, and the box shows it
+-- while none is picked }.
+local PLACE_ROW, PLACE_ROWS = 18, 8  -- a place's row in the list, and the rows it shows at once
+local BOX_INSET = 6                  -- an edit box's border starts left of its frame
+
+function UI.PlacePicker(parent, width, listWidth, options)
+    local picker = {}
+    local box = CreateFrame("EditBox", nil, parent, "InputBoxTemplate")
+    box:SetSize(width, 20)
+    box:SetAutoFocus(false)
+    box:SetMaxLetters(64)
+    local list = CreateFrame("Frame", nil, parent, "TooltipBackdropTemplate")
+    picker.Box, picker.List = box, list
+
+    local function ShowText()
+        box:SetText(UI.PlaceName(options.Chosen()) or options.none or "")
+    end
+    -- The rows for the text typed: { place } each, after { none = true }
+    -- when nothing is typed; those of First() first, then { divider =
+    -- true }, then the rest.
+    local function Elements(text)
+        local elements, rest = {}, {}
+        if options.none and strtrim(text or "") == "" then
+            elements[1] = { none = true }
+        end
+        local first = options.First and options.First() or {}
+        local firstCount = 0
+        for _, eventType in ipairs(options.Types()) do
+            for _, place in ipairs(UI.FindPlaces(eventType, text)) do
+                if first[place.id] then
+                    elements[#elements + 1] = { place = place }
+                    firstCount = firstCount + 1
+                else
+                    rest[#rest + 1] = { place = place }
+                end
+            end
+        end
+        if firstCount > 0 and #rest > 0 then
+            elements[#elements + 1] = { divider = true }
+        end
+        for _, element in ipairs(rest) do
+            elements[#elements + 1] = element
+        end
+        return elements
+    end
+    local function ShowPlaces(text)
+        local elements = Elements(text)
+        list.elements = elements
+        list.ScrollBox:SetDataProvider(CreateDataProvider(elements))
+        list.Empty:SetShown(#elements == 0)
+        list:Show()
+    end
+    local function HidePlaces()
+        list:Hide()
+        ShowText()
+    end
+    function picker.Pick(place)
+        options.Pick(place)
+        HidePlaces()
+        box:ClearFocus()
+    end
+    -- Shows the place picked, the list hidden.
+    function picker.Refresh()
+        HidePlaces()
+    end
+    function picker.SetEnabled(on)
+        box:SetEnabled(on)
+        box:SetAlpha(on and 1 or 0.5)
+        picker.Arrow:SetEnabled(on)
+    end
+    -- The rows the list shows, for the tests.
+    function picker.Rows()
+        return list:IsShown() and list.elements or {}
+    end
+
+    box:SetScript("OnTextChanged", function(self, userInput)
+        if userInput then
+            ShowPlaces(self:GetText())
+        end
+    end)
+    box:SetScript("OnEditFocusGained", function(self)
+        self:HighlightText()
+        ShowPlaces("")
+    end)
+    box:SetScript("OnEnterPressed", function(self)
+        local first = Elements(self:GetText())[1]
+        if first then
+            picker.Pick(first.place)
+        else
+            HidePlaces()
+            self:ClearFocus()
+        end
+    end)
+    box:SetScript("OnEscapePressed", function(self)
+        HidePlaces()
+        self:ClearFocus()
+    end)
+    -- Left for somewhere else: the list goes, unless a click on it is on
+    -- its way.
+    box:SetScript("OnEditFocusLost", function()
+        C_Timer.After(0.2, function()
+            if list:IsShown() and not list:IsMouseOver() then
+                HidePlaces()
+            end
+        end)
+    end)
+
+    local arrow = CreateFrame("Button", nil, parent)
+    arrow:SetSize(24, 24)
+    arrow:SetPoint("LEFT", box, "RIGHT", 2, 0)
+    arrow:SetNormalTexture("Interface\\ChatFrame\\UI-ChatIcon-ScrollDown-Up")
+    arrow:SetPushedTexture("Interface\\ChatFrame\\UI-ChatIcon-ScrollDown-Down")
+    arrow:SetDisabledTexture("Interface\\ChatFrame\\UI-ChatIcon-ScrollDown-Disabled")
+    arrow:SetHighlightTexture("Interface\\Buttons\\UI-Common-MouseHilight", "ADD")
+    arrow:SetScript("OnClick", function()
+        if list:IsShown() then
+            HidePlaces()
+        else
+            ShowPlaces("")
+        end
+    end)
+    picker.Arrow = arrow
+
+    local function InitRow(row, element)
+        if not row.Text then
+            row.Text = row:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+            row.Text:SetPoint("LEFT", 6, 0)
+            row.Text:SetPoint("RIGHT", -6, 0)
+            row.Text:SetJustifyH("LEFT")
+            row.Text:SetWordWrap(false)
+            local highlight = row:CreateTexture(nil, "HIGHLIGHT")
+            highlight:SetAllPoints()
+            highlight:SetColorTexture(1, 1, 1, 0.15)
+            row:SetScript("OnClick", function(self)
+                self.picker.Pick(self.place)
+            end)
+            row.Divider = row:CreateTexture(nil, "ARTWORK")
+            row.Divider:SetHeight(1)
+            row.Divider:SetPoint("LEFT", 6, 0)
+            row.Divider:SetPoint("RIGHT", -6, 0)
+            row.Divider:SetColorTexture(1, 0.82, 0, 0.35)
+        end
+        row.picker, row.place = picker, element.place
+        -- The line between the first ones and the rest: nothing to pick.
+        row.Divider:SetShown(element.divider == true)
+        row:EnableMouse(not element.divider)
+        if element.divider then
+            row.Text:SetText("")
+            return
+        elseif element.none then
+            row.Text:SetText(options.none)
+            return
+        end
+        local text = element.place.name
+        if element.place.level > 0 then
+            text = ("%s |cff888888(%d)|r"):format(text, element.place.level)
+        end
+        row.Text:SetText(text)
+    end
+    list:SetSize(listWidth, PLACE_ROW * PLACE_ROWS + 12)
+    list:SetPoint("TOPLEFT", box, "BOTTOMLEFT", -BOX_INSET, -2)
+    -- Over the window, and over what the window shows under the box (a
+    -- team's next lines are in the window's own strata).
+    list:SetFrameStrata("FULLSCREEN_DIALOG")
+    list:SetFrameLevel(parent:GetFrameLevel() + 50)
+    list:EnableMouse(true)
+    local background = list:CreateTexture(nil, "BACKGROUND", nil, -8)
+    background:SetPoint("TOPLEFT", 3, -3)
+    background:SetPoint("BOTTOMRIGHT", -3, 3)
+    background:SetColorTexture(0.06, 0.06, 0.08, 1)
+    local scrollBox = CreateFrame("Frame", nil, list, "WowScrollBoxList")
+    scrollBox:SetPoint("TOPLEFT", 6, -6)
+    scrollBox:SetPoint("BOTTOMRIGHT", -20, 6)
+    local scrollBar = CreateFrame("EventFrame", nil, list, "MinimalScrollBar")
+    scrollBar:SetPoint("TOPLEFT", scrollBox, "TOPRIGHT", 4, 0)
+    scrollBar:SetPoint("BOTTOMLEFT", scrollBox, "BOTTOMRIGHT", 4, 0)
+    local view = CreateScrollBoxListLinearView(0, 0, 0, 0, 0)
+    view:SetElementExtent(PLACE_ROW)
+    view:SetElementInitializer("Button", InitRow)
+    ScrollUtil.InitScrollBoxListWithScrollBar(scrollBox, scrollBar, view)
+    list.ScrollBox = scrollBox
+    list.Empty = list:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
+    list.Empty:SetPoint("CENTER")
+    list.Empty:SetText(L["Nothing found."])
+    list:Hide()
+    return picker
 end
 
 -- An event's type, with its place: "Raid: Molten Core".
@@ -154,6 +476,66 @@ function UI.RolesName(role)
         return L["Healers"]
     end
     return L["Damage"]
+end
+
+-- The game's group finder's small role icons (groupfinder-icon-role-micro-*),
+-- made for small sizes. Each is drawn in the middle of its square with a
+-- clear margin around it: it fills about half of the square (seen in game:
+-- 13 pixels of 26).
+UI.SETTINGS_ROLE_ICON = 26  -- over the settings' places, alone: 13 pixels seen (liked in game)
+UI.HEADER_ROLE_ICON = 20    -- left of a column's header: about 10 seen, as tall as its letters
+UI.TEXT_ROLE_ICON = 12      -- inside a line of small text, without the margin
+local ROLE_ICON_MARGIN = 0.22  -- of the square's side, left out each way inside a text
+
+function UI.RoleAtlas(role)
+    local name = role == Events.TANK and "tank" or role == Events.HEALER and "heal" or "dps"
+    return "groupfinder-icon-role-micro-" .. name
+end
+
+-- A role's icon inside a text, size pixels: the atlas's square without its
+-- clear margin (as Bot'tar Sync's title button crops one), so that it sits
+-- in the line like a letter (with it, the line grew and the text rose
+-- above the icon). The whole square if the game tells nothing of it.
+function UI.RoleIcon(role, size)
+    local atlas = UI.RoleAtlas(role)
+    local info = C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo(atlas)
+    local file = info and (info.file or info.filename)
+    if not file then
+        return CreateAtlasMarkup(atlas, size, size)
+    end
+    local du, dv = info.rightTexCoord - info.leftTexCoord, info.bottomTexCoord - info.topTexCoord
+    local function Texel(coord)
+        return math.floor(coord * 10000 + 0.5)
+    end
+    return ("|T%s:%d:%d:0:0:10000:10000:%d:%d:%d:%d|t"):format(file, size, size,
+        Texel(info.leftTexCoord + du * ROLE_ICON_MARGIN), Texel(info.rightTexCoord - du * ROLE_ICON_MARGIN),
+        Texel(info.topTexCoord + dv * ROLE_ICON_MARGIN), Texel(info.bottomTexCoord - dv * ROLE_ICON_MARGIN))
+end
+
+-- A raid's places, each number after its role's icon.
+function UI.PlacesText(places)
+    local size = UI.TEXT_ROLE_ICON
+    return ("%s%d %s%d %s%d"):format(UI.RoleIcon(Events.TANK, size), places.t, UI.RoleIcon(Events.HEALER, size), places.h,
+        UI.RoleIcon(Events.DAMAGE, size), places.d)
+end
+
+-- A column's header, as both views have it, x and y from the column's top
+-- left: its role's icon on the left, a texture of its own (inside the text
+-- it would make the line taller), and the header's text after it.
+function UI.ColumnHeader(column, role, x, y)
+    column.RoleIcon = column:CreateTexture(nil, "ARTWORK")
+    column.RoleIcon:SetAtlas(UI.RoleAtlas(role))
+    column.RoleIcon:SetSize(UI.HEADER_ROLE_ICON, UI.HEADER_ROLE_ICON)
+    column.RoleIcon:SetPoint("CENTER", column, "TOPLEFT", x + 6, y - 6)
+    column.Header = column:CreateFontString(nil, "ARTWORK", "GameFontNormal")
+    column.Header:SetPoint("TOPLEFT", x + 14, y)
+    column.Header:SetPoint("RIGHT", -x, 0)
+    column.Header:SetJustifyH("LEFT")
+end
+
+-- Its text: the role's name, then a count.
+function UI.ColumnHeaderText(role, count)
+    return ("%s %s"):format(UI.RolesName(role), count)
 end
 
 function UI.AnswerName(answer)

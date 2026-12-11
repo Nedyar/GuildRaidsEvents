@@ -97,18 +97,29 @@ linked to the game's calendar.
   in the addon. Your own answer, and the confirmations of the events you
   organize, reach the calendar by themselves. When both sides changed the
   same thing, the calendar's wins.
-- **Raid teams**, in the **Teams** subtab: the guild's teams on the left,
+- **Teams**, in the **Teams** subtab: the guild's teams on the left,
   the one chosen on the right, with its members in three columns by role,
   its starters above and its bench below. Officers make and delete teams
   (**New team**, **Delete team**). Officers, a team's leaders and its
-  moderators add members by name, move them by dragging their name to
+  moderators add members by name (suggested as they type), move them by dragging their name to
   another column or part, and change them from their name's menu
   (right-click); officers and leaders name leaders and moderators. A team
-  may have days, an hour and raids, each with its places per role
-  (**Settings**). Anyone may be in several teams.
-- **Events of a team's**: **New event** has a Team list. Picking a team
-  proposes its next raid day at its hour, level 60, and, for one of its
-  raids, its places and its name as the title. The event's view says whose
+  does raids, dungeons or PvP, one or more (**Settings**), and may have a
+  schedule: a table of lines, each with any of a place of those kinds, a
+  weekday and an hour (Zul'Gurub on Mondays at 19:00 and again on Tuesdays,
+  Thursdays at no set hour, 20:30 on any day); its place is typed to search
+  them, as in New event. A line with a place has its places per role, at
+  first as many as the place takes (40 for Onyxia's Lair: 4 tanks, 10
+  healers, 26 damage; a dungeon: a tank, a healer, three damage). Anyone may be in several
+  teams.
+- **Events of a team's**: **New event** has a Team list, with the teams
+  that do events of its type (any for a meeting or another event). Picking
+  one proposes the next line of its schedule for that type (its day, hour
+  and place), level 60 (a dungeon's own level), and the place's places and
+  its name as the title; the team's places come first in the list of places.
+  The team's members sign up with the role they have in the team unless
+  they choose another for the event, also when they sign up in the game's
+  calendar, with the addon or without it. The event's view says whose
   it is and which of the team have not answered yet. The team's leaders
   (marked as the organizer) and moderators become the event's moderators
   once they sign up, in the game's calendar too (it names a moderator only

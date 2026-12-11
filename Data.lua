@@ -252,9 +252,26 @@ local function CleanLists(lists, now)
     return next(result) and result or nil
 end
 
--- The raid teams (tt): { [team ID] = { at, x, n, d, h, mi, r, l, m } }
--- (Teams.lua), at most LIMITS.teams. What does not pass inside a team is
--- left out; a team with no name or a bad time, whole.
+-- A line of a team's schedule: any of a place with its places per role
+-- (ii, sl), a weekday (wd, 1 Sunday ... 7 Saturday) and an hour (tm,
+-- minutes after midnight); nil when it has none of them or a bad one.
+local function CleanTeamLine(line)
+    if type(line) ~= "table" or (line.ii == nil and line.wd == nil and line.tm == nil) then
+        return nil
+    elseif line.ii ~= nil and not (Lib.IsCount(line.ii, 1000000) and line.ii > 0 and type(line.sl) == "table"
+            and Lib.IsCount(line.sl.t, LIMITS.slots) and Lib.IsCount(line.sl.h, LIMITS.slots)
+            and Lib.IsCount(line.sl.d, LIMITS.slots)) then
+        return nil
+    elseif (line.wd ~= nil and not (Lib.IsCount(line.wd, 7) and line.wd >= 1))
+            or (line.tm ~= nil and not Lib.IsCount(line.tm, 1439)) then
+        return nil
+    end
+    return { ii = line.ii, sl = line.ii and { t = line.sl.t, h = line.sl.h, d = line.sl.d } or nil, wd = line.wd, tm = line.tm }
+end
+
+-- The teams (tt): { [team ID] = { at, x, n, k, e, l, m } } (Teams.lua), at
+-- most LIMITS.teams. What does not pass inside a team is left out (a line
+-- of its schedule too, its kinds: raids alone); a team with no name, whole.
 local function CleanTeam(team, now)
     if type(team) ~= "table" or not IsTime(team.at, now) then
         return nil
@@ -262,24 +279,18 @@ local function CleanTeam(team, now)
         return { at = team.at, x = true }
     end
     local name = CleanText(team.n, LIMITS.title)
-    if not name or name == "" or not Lib.IsCount(team.d or 0, 127)
-            or (team.h ~= nil and (not Lib.IsCount(team.h, 23) or not Lib.IsCount(team.mi or 0, 59))) then
+    if not name or name == "" then
         return nil
     end
-    local clean = { at = team.at, n = name, d = team.d or 0, h = team.h, mi = team.h and (team.mi or 0) or nil,
-        r = {}, l = {}, m = {} }
-    local raids = {}
-    for place in pairs(type(team.r) == "table" and team.r or {}) do
-        if Lib.IsCount(place, 1000000) and place > 0 then
-            raids[#raids + 1] = place
-        end
+    local clean = { at = team.at, n = name, e = {}, l = {}, m = {} }
+    -- Its kinds: a bit for raids, dungeons and PvP each (Teams.KINDS).
+    if Lib.IsCount(team.k, 7) and team.k >= 1 then
+        clean.k = team.k
     end
-    table.sort(raids)
-    for index, place in ipairs(raids) do
-        local slots = team.r[place]
-        if index <= LIMITS.teamRaids and type(slots) == "table" and Lib.IsCount(slots.t, LIMITS.slots)
-                and Lib.IsCount(slots.h, LIMITS.slots) and Lib.IsCount(slots.d, LIMITS.slots) then
-            clean.r[place] = { t = slots.t, h = slots.h, d = slots.d }
+    for _, line in ipairs(type(team.e) == "table" and team.e or {}) do
+        local good = #clean.e < LIMITS.teamLines and CleanTeamLine(line)
+        if good then
+            clean.e[#clean.e + 1] = good
         end
     end
     local count = 0

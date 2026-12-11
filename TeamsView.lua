@@ -1,13 +1,14 @@
 -- TeamsView.lua: the Teams subtab of the Raids & Events tab (GuildTab.lua):
--- the guild's raid teams (Teams.lua) listed on the left, and the one
--- chosen on the right: its days, hour and raids, and its members in three
--- columns by role, as an event's view has them (EventView.lua), each with
--- its starters above and its bench below. Officers, its leaders and its
--- moderators add members by name, move them by dragging their name to
--- another column or part, and change them from their name's menu (a
--- right-click): role, starting or on the bench, leader or moderator (as
--- officers and leaders may name them), or out of the team. Settings
--- changes the name, days, hour and raids; only officers make and delete
+-- the guild's teams (Teams.lua) listed on the left, and the one
+-- chosen on the right: its schedule (places, days and hours), and its
+-- members in three columns by role, as an event's view has them
+-- (EventView.lua), each with its starters above and its bench below.
+-- Officers, its leaders and its moderators add members by name, move them
+-- by dragging their name to another column or part, and change them from
+-- their name's menu (a right-click): role, starting or on the bench, leader
+-- or moderator (as officers and leaders may name them), or out of the
+-- team. Settings changes the name, the kinds of events it does (raids,
+-- dungeons, PvP: one or more) and the schedule; only officers make and delete
 -- teams (New team, under the tab; Delete team).
 local _, ns = ...
 local L = ns.L
@@ -21,8 +22,9 @@ local LIST_WIDTH, ROW_HEIGHT = 140, 20
 local COLUMN_WIDTH, COLUMN_GAP, NAME_HEIGHT = 146, 6, 16
 local STARTER_NAMES, BENCH_NAMES = 7, 4  -- names each part shows at once; the rest when it scrolls
 local NAME_LETTERS = 24                  -- a team's name
-local MAX_RAIDS = 8                      -- raids the settings show
+local MAX_LINES = 8                      -- lines of the schedule the settings show
 local MINUTE_STEP = 5
+local MAX_SUGGESTIONS, SUGGESTION_HEIGHT, SUGGESTIONS_WIDTH = 8, 20, 190  -- names suggested over Add a member
 local LEADER_ICON = "|TInterface\\GroupFrame\\UI-Group-LeaderIcon:12:12|t "
 local MODERATOR_ICON = "|TInterface\\GroupFrame\\UI-Group-AssistantIcon:12:12|t "
 
@@ -35,35 +37,25 @@ end
 
 -- What it shows ------------------------------------------------------------------------------
 
--- The team's days and hour: "Thursday, Sunday · 21:00"; nil when it has
--- none.
-function TeamsView.ScheduleText(team)
-    local days = {}
-    for offset = 0, 6 do
-        local weekday = (CALENDAR_FIRST_WEEKDAY or 1) + offset
-        weekday = (weekday - 1) % 7 + 1
-        if Teams.RaidsOn(team, weekday) then
-            days[#days + 1] = UI.WeekdayName(weekday)
+-- The lines of the team's schedule, each as what it has of a raid with its
+-- places (each number after its role's icon), a weekday and an hour:
+-- "Zul'Gurub ([tank]2 [healer]3 [damage]15) Monday 19:00", "Thursday", "20:30".
+function TeamsView.LineTexts(team)
+    local texts = {}
+    for _, line in ipairs(team.e or {}) do
+        local parts = {}
+        if line.ii then
+            parts[#parts + 1] = ("%s (%s)"):format(UI.PlaceName(line.ii) or "?", UI.PlacesText(line.sl))
         end
+        if line.wd then
+            parts[#parts + 1] = UI.WeekdayName(line.wd)
+        end
+        if line.tm then
+            parts[#parts + 1] = UI.HourText(line.tm * 60)
+        end
+        texts[#texts + 1] = table.concat(parts, " ")
     end
-    local parts = {}
-    if #days > 0 then
-        parts[#parts + 1] = table.concat(days, ", ")
-    end
-    if team.h then
-        parts[#parts + 1] = UI.HourText(team.h * 3600 + (team.mi or 0) * 60)
-    end
-    return #parts > 0 and table.concat(parts, "  ·  ") or nil
-end
-
--- The team's raids, with their places: "Zul'Gurub (2/3/15)".
-function TeamsView.RaidsText(team)
-    local raids = {}
-    for place, slots in pairs(team.r or {}) do
-        raids[#raids + 1] = ("%s (%d/%d/%d)"):format(UI.PlaceName(place) or "?", slots.t, slots.h, slots.d)
-    end
-    table.sort(raids)
-    return #raids > 0 and table.concat(raids, ", ") or nil
+    return texts
 end
 
 -- A member's line: their rank's mark, and their name in their class
@@ -301,10 +293,7 @@ local function CreateColumn(index, width)
     column:SetWidth(width)
     column:SetPoint("TOPLEFT", view.Detail, "TOPLEFT", (index - 1) * (width + COLUMN_GAP), -52)
     column:SetPoint("BOTTOM", view.Detail, "BOTTOM", 0, 30)
-    column.Header = column:CreateFontString(nil, "ARTWORK", "GameFontNormal")
-    column.Header:SetPoint("TOPLEFT", 2, 0)
-    column.Header:SetPoint("RIGHT", -2, 0)
-    column.Header:SetJustifyH("LEFT")
+    UI.ColumnHeader(column, index, 2, 0)
     column.Starters = CreatePart(column, STARTER_NAMES)
     column.Starters:SetPoint("TOPLEFT", 0, -16)
     column.Starters:SetPoint("RIGHT")
@@ -316,64 +305,101 @@ local function CreateColumn(index, width)
 end
 
 -- The settings ----------------------------------------------------------------------------------
--- A small window over the view: the team's name, the days and hour it
--- raids, and its raids with their places.
+-- A small window over the view: the team's name, and its schedule, one
+-- table of lines, each with any of a raid (with its places per role, at
+-- first as many as the raid takes: UI.DefaultPlaces), a weekday and an
+-- hour. A raid may be on several lines (several days to finish it).
+
+local SETTINGS_WIDTH, SETTINGS_HEIGHT = 556, 370
+local LINE_TOP, LINE_STEP = -104, 26  -- the schedule's first line, and between lines
+local NONE = "-"                      -- what a column of a line shows when it has nothing
 
 local settings
-local editing    -- { id, n, d, h, mi, r } as the window has them, until saved
+local editing    -- { id, n, e } as the window has them, until saved
 
-local function RefreshSettings()
-    for _, check in ipairs(settings.Days) do
-        check:SetChecked(Teams.RaidsOn(editing, check.weekday))
+-- The weekdays as the game's calendar starts the week.
+local function Weekdays()
+    local days = {}
+    for offset = 0, 6 do
+        days[#days + 1] = ((CALENDAR_FIRST_WEEKDAY or 1) + offset - 1) % 7 + 1
     end
-    settings.Hour:GenerateMenu()
-    settings.Minute:GenerateMenu()
-    local places = {}
-    for place in pairs(editing.r) do
-        places[#places + 1] = place
-    end
-    table.sort(places, function(a, b)
-        return (UI.PlaceName(a) or "") < (UI.PlaceName(b) or "")
-    end)
-    for index, row in ipairs(settings.Raids) do
-        local place = places[index]
-        row:SetShown(place ~= nil)
-        row.place = place
-        if place then
-            local slots = editing.r[place]
-            row.Name:SetText(UI.PlaceName(place) or "?")
-            row.Tanks:SetText(tostring(slots.t))
-            row.Healers:SetText(tostring(slots.h))
-            row.Damage:SetText(tostring(slots.d))
-        end
-    end
-    settings.AddRaid:SetEnabled(#places < MAX_RAIDS)
-    settings.AddRaid:GenerateMenu()
+    return days
+end
+
+-- The line a row of the window shows.
+local function LineOf(row)
+    return editing and editing.e[row.index]
 end
 
 -- The window's places per role into editing.
-local function TakeRaidBoxes()
-    for _, row in ipairs(settings.Raids) do
-        if row.place and editing.r[row.place] then
-            local function Number(box)
-                return math.max(0, math.min(math.floor(tonumber(box:GetText() or "") or 0), ns.Pack.LIMITS.slots))
-            end
-            editing.r[row.place] = { t = Number(row.Tanks), h = Number(row.Healers), d = Number(row.Damage) }
+local function TakeBoxes()
+    local function Number(box)
+        return math.max(0, math.min(math.floor(tonumber(box:GetText() or "") or 0), ns.Pack.LIMITS.slots))
+    end
+    for _, row in ipairs(settings.Lines) do
+        local line = LineOf(row)
+        if line and line.ii then
+            line.sl = { t = Number(row.Tanks), h = Number(row.Healers), d = Number(row.Damage) }
         end
+    end
+end
+
+local function RefreshSettings()
+    for _, row in ipairs(settings.Lines) do
+        local line = LineOf(row)
+        row:SetShown(line ~= nil)
+        if line then
+            row.Raid.Refresh()
+            row.Day:GenerateMenu()
+            row.Hour:GenerateMenu()
+            row.Minute:SetShown(line.tm ~= nil)
+            row.Minute:GenerateMenu()
+            for _, box in ipairs({ row.Tanks, row.Healers, row.Damage }) do
+                box:SetShown(line.ii ~= nil)
+            end
+            if line.ii then
+                row.Tanks:SetText(tostring(line.sl.t))
+                row.Healers:SetText(tostring(line.sl.h))
+                row.Damage:SetText(tostring(line.sl.d))
+            end
+        end
+    end
+    settings.AddLine:SetEnabled(#editing.e < MAX_LINES)
+    settings.AddLine:ClearAllPoints()
+    settings.AddLine:SetPoint("TOPLEFT", 12, LINE_TOP - #editing.e * LINE_STEP - 2)
+end
+
+-- Changes a row's line (after taking the places typed in), and shows it.
+local function ChangeLine(row, change)
+    local line = LineOf(row)
+    if line then
+        TakeBoxes()
+        change(line)
+        RefreshSettings()
     end
 end
 
 local function SaveSettings()
-    TakeRaidBoxes()
+    TakeBoxes()
     local name = strtrim(settings.Name:GetText() or "")
     if name == "" then
         settings.Error:SetText(L["Give the team a name."])
         return
+    elseif editing.k == 0 then
+        settings.Error:SetText(L["Tick at least one type."])
+        return
+    end
+    -- Lines with nothing chosen are left out.
+    local lines = {}
+    for _, line in ipairs(editing.e) do
+        if line.ii or line.wd or line.tm then
+            lines[#lines + 1] = line
+        end
     end
     local ok = Teams.Change(editing.id, function(copy)
         copy.n = name
-        copy.d, copy.h, copy.mi = editing.d, editing.h, editing.h and editing.mi or nil
-        copy.r = editing.r
+        copy.k = editing.k
+        copy.e = Teams.CopyLines(lines)
     end)
     if not ok then
         settings.Error:SetText(L["Some text has characters the game does not allow."])
@@ -393,9 +419,123 @@ local function NumberBox(parent, width)
     return box
 end
 
+local function Dropdown(row, width, x, generator)
+    local dropdown = CreateFrame("DropdownButton", nil, row, "WowStyle1DropdownTemplate")
+    dropdown:SetWidth(width)
+    dropdown:SetPoint("LEFT", x, 0)
+    dropdown:SetupMenu(generator)
+    return dropdown
+end
+
+-- A row of the schedule: raid, weekday, hour and minute, places per role
+-- (with a raid), and the cross that takes the line out.
+local function CreateLineRow(index)
+    local row = CreateFrame("Frame", nil, settings)
+    row.index = index
+    row:SetSize(SETTINGS_WIDTH, LINE_STEP - 2)
+    row:SetPoint("TOPLEFT", 0, LINE_TOP - (index - 1) * LINE_STEP)
+    -- The place, typed to search those of the kinds ticked as in the event
+    -- form; "-" first for none.
+    row.Raid = UI.PlacePicker(row, 140, 250, {
+        Types = function()
+            local types = {}
+            for _, eventType in ipairs(Teams.KINDS) do
+                if Teams.Does(editing, eventType) then
+                    types[#types + 1] = eventType
+                end
+            end
+            return types
+        end,
+        Chosen = function()
+            return LineOf(row) and LineOf(row).ii
+        end,
+        Pick = function(place)
+            ChangeLine(row, function(line)
+                if not place then
+                    line.ii, line.sl = nil, nil
+                elseif line.ii ~= place.id then
+                    line.ii, line.sl = place.id, UI.DefaultPlaces(place.id)
+                end
+            end)
+        end,
+        none = NONE,
+    })
+    row.Raid.Box:SetPoint("LEFT", 18, 0)
+    row.Day = Dropdown(row, 100, 186, function(_, root)
+        root:CreateRadio(NONE, function()
+            return LineOf(row) ~= nil and LineOf(row).wd == nil
+        end, function()
+            ChangeLine(row, function(line)
+                line.wd = nil
+            end)
+        end)
+        for _, weekday in ipairs(Weekdays()) do
+            root:CreateRadio(UI.WeekdayName(weekday), function()
+                return LineOf(row) ~= nil and LineOf(row).wd == weekday
+            end, function()
+                ChangeLine(row, function(line)
+                    line.wd = weekday
+                end)
+            end)
+        end
+    end)
+    row.Hour = Dropdown(row, 56, 290, function(_, root)
+        root:CreateRadio(NONE, function()
+            return LineOf(row) ~= nil and LineOf(row).tm == nil
+        end, function()
+            ChangeLine(row, function(line)
+                line.tm = nil
+            end)
+        end)
+        for hour = 0, 23 do
+            root:CreateRadio(("%02d"):format(hour), function()
+                return LineOf(row) ~= nil and LineOf(row).tm ~= nil and math.floor(LineOf(row).tm / 60) == hour
+            end, function()
+                ChangeLine(row, function(line)
+                    line.tm = hour * 60 + (line.tm or 0) % 60
+                end)
+            end)
+        end
+    end)
+    row.Minute = Dropdown(row, 56, 350, function(_, root)
+        for minute = 0, 60 - MINUTE_STEP, MINUTE_STEP do
+            root:CreateRadio(("%02d"):format(minute), function()
+                return LineOf(row) ~= nil and LineOf(row).tm ~= nil and LineOf(row).tm % 60 == minute
+            end, function()
+                ChangeLine(row, function(line)
+                    if line.tm then
+                        line.tm = math.floor(line.tm / 60) * 60 + minute
+                    end
+                end)
+            end)
+        end
+    end)
+    row.Tanks, row.Healers, row.Damage = NumberBox(row, 30), NumberBox(row, 30), NumberBox(row, 30)
+    row.Tanks:SetPoint("LEFT", 418, 0)
+    row.Healers:SetPoint("LEFT", 454, 0)
+    row.Damage:SetPoint("LEFT", 490, 0)
+    -- The game's red cross, as in other guild windows.
+    row.Remove = CreateFrame("Button", nil, row)
+    row.Remove:SetSize(14, 14)
+    row.Remove:SetPoint("LEFT", 530, 0)
+    row.Remove.Icon = row.Remove:CreateTexture(nil, "ARTWORK")
+    row.Remove.Icon:SetAllPoints()
+    row.Remove.Icon:SetAtlas("common-icon-redx")
+    row.Remove:SetHighlightAtlas("common-icon-redx", "ADD")
+    row.Remove:SetScript("OnClick", function()
+        if LineOf(row) then
+            TakeBoxes()
+            table.remove(editing.e, row.index)
+            RefreshSettings()
+        end
+    end)
+    UI.SetTooltip(row.Remove, L["Take this line out."])
+    return row
+end
+
 local function CreateSettings()
     settings = CreateFrame("Frame", nil, view, "TooltipBackdropTemplate")
-    settings:SetSize(400, 330)
+    settings:SetSize(SETTINGS_WIDTH, SETTINGS_HEIGHT)
     settings:SetPoint("CENTER")
     settings:SetFrameStrata("FULLSCREEN_DIALOG")
     settings:EnableMouse(true)
@@ -420,110 +560,71 @@ local function CreateSettings()
         settings:Hide()
     end)
 
-    -- Its days, as the game's calendar starts the week, and its hour.
-    local daysLabel = settings:CreateFontString(nil, "ARTWORK", "GameFontNormalSmall")
-    daysLabel:SetPoint("TOPLEFT", 14, -74)
-    daysLabel:SetText(L["Days"])
-    settings.Days = {}
-    for offset = 0, 6 do
-        local weekday = ((CALENDAR_FIRST_WEEKDAY or 1) + offset - 1) % 7 + 1
+    -- The kinds of events it does, one or more, beside its name, in the
+    -- game's words. Taking one out takes its places out of the lines.
+    local kindsLabel = settings:CreateFontString(nil, "ARTWORK", "GameFontNormalSmall")
+    kindsLabel:SetPoint("TOPLEFT", 270, -32)
+    kindsLabel:SetText(L["Type"])
+    settings.Kinds = {}
+    local previous
+    for _, eventType in ipairs(Teams.KINDS) do
         local check = CreateFrame("CheckButton", nil, settings, "UICheckButtonTemplate")
-        check:SetSize(22, 22)
-        check:SetPoint("TOPLEFT", 10 + offset * 54, -88)
-        check.weekday = weekday
+        check:SetSize(24, 24)
+        if previous then
+            check:SetPoint("LEFT", previous.Label, "RIGHT", 12, 0)
+        else
+            check:SetPoint("TOPLEFT", 264, -44)
+        end
         check.Label = settings:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
-        check.Label:SetPoint("LEFT", check, "RIGHT", 0, 0)
-        check.Label:SetText(ns.Data.CutLetters(UI.WeekdayName(weekday), 3))
+        check.Label:SetPoint("LEFT", check, "RIGHT", 2, 0)
+        check.Label:SetText(UI.TypeName(eventType))
+        check.eventType = eventType
         check:SetScript("OnClick", function(self)
-            editing.d = Teams.DaysWith(editing.d, self.weekday, self:GetChecked() == true)
-        end)
-        settings.Days[#settings.Days + 1] = check
-    end
-    local timeLabel = settings:CreateFontString(nil, "ARTWORK", "GameFontNormalSmall")
-    timeLabel:SetPoint("TOPLEFT", 14, -116)
-    timeLabel:SetText(L["Time"])
-    settings.Hour = CreateFrame("DropdownButton", nil, settings, "WowStyle1DropdownTemplate")
-    settings.Hour:SetWidth(70)
-    settings.Hour:SetPoint("TOPLEFT", 12, -130)
-    settings.Hour:SetupMenu(function(_, root)
-        root:CreateRadio(L["None"], function()
-            return editing ~= nil and editing.h == nil
-        end, function()
-            editing.h = nil
-            settings.Minute:GenerateMenu()
-        end)
-        for hour = 0, 23 do
-            root:CreateRadio(("%02d"):format(hour), function()
-                return editing ~= nil and editing.h == hour
-            end, function()
-                editing.h, editing.mi = hour, editing.mi or 0
-                settings.Minute:GenerateMenu()
-            end)
-        end
-    end)
-    settings.Minute = CreateFrame("DropdownButton", nil, settings, "WowStyle1DropdownTemplate")
-    settings.Minute:SetWidth(70)
-    settings.Minute:SetPoint("LEFT", settings.Hour, "RIGHT", 6, 0)
-    settings.Minute:SetupMenu(function(_, root)
-        for minute = 0, 60 - MINUTE_STEP, MINUTE_STEP do
-            root:CreateRadio(("%02d"):format(minute), function()
-                return editing ~= nil and editing.h ~= nil and (editing.mi or 0) == minute
-            end, function()
-                editing.mi = minute
-                editing.h = editing.h or 21
-                settings.Hour:GenerateMenu()
-            end)
-        end
-    end)
-
-    -- Its raids: each with its places per role, to take out with its
-    -- cross; more from the list.
-    local raidsLabel = settings:CreateFontString(nil, "ARTWORK", "GameFontNormalSmall")
-    raidsLabel:SetPoint("TOPLEFT", 14, -162)
-    raidsLabel:SetText(L["Raids"])
-    for role, x in ipairs({ 196, 246, 296 }) do
-        local header = settings:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
-        header:SetPoint("TOPLEFT", x, -162)
-        header:SetText(ns.Data.CutLetters(UI.RolesName(role), 4))
-    end
-    settings.Raids = {}
-    for index = 1, MAX_RAIDS do
-        local row = CreateFrame("Frame", nil, settings)
-        row:SetSize(370, 18)
-        row:SetPoint("TOPLEFT", 14, -176 - (index - 1) * 14)
-        row.Name = row:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
-        row.Name:SetPoint("LEFT")
-        row.Name:SetWidth(170)
-        row.Name:SetJustifyH("LEFT")
-        row.Name:SetWordWrap(false)
-        row.Tanks, row.Healers, row.Damage = NumberBox(row, 30), NumberBox(row, 30), NumberBox(row, 30)
-        row.Tanks:SetPoint("LEFT", 186, 0)
-        row.Healers:SetPoint("LEFT", 236, 0)
-        row.Damage:SetPoint("LEFT", 286, 0)
-        row.Remove = CreateFrame("Button", nil, row, "UIPanelCloseButtonNoScripts")
-        row.Remove:SetSize(18, 18)
-        row.Remove:SetPoint("LEFT", 330, 0)
-        row.Remove:SetScript("OnClick", function(self)
-            TakeRaidBoxes()
-            editing.r[self:GetParent().place] = nil
+            TakeBoxes()
+            local on = self:GetChecked() and true or false
+            editing.k = Teams.KindsWith(editing.k, eventType, on)
+            if not on then
+                for _, line in ipairs(editing.e) do
+                    if line.ii and UI.PlaceType(line.ii) == eventType then
+                        line.ii, line.sl = nil, nil
+                    end
+                end
+            end
             RefreshSettings()
         end)
-        UI.SetTooltip(row.Remove, L["Take this raid out of the team's."])
-        settings.Raids[index] = row
+        settings.Kinds[#settings.Kinds + 1] = check
+        previous = check
     end
-    settings.AddRaid = CreateFrame("DropdownButton", nil, settings, "WowStyle1DropdownTemplate")
-    settings.AddRaid:SetWidth(200)
-    settings.AddRaid:SetPoint("TOPLEFT", 12, -176 - MAX_RAIDS * 14)
-    settings.AddRaid:SetDefaultText(L["Add a raid"])
-    settings.AddRaid:SetupMenu(function(_, root)
-        for _, place in ipairs(UI.PlacesFor(Events.RAID)) do
-            if not editing or not editing.r[place.id] then
-                root:CreateButton(place.name, function()
-                    TakeRaidBoxes()
-                    editing.r[place.id] = { t = 2, h = 3, d = 5 }
-                    RefreshSettings()
-                end)
-            end
+
+    -- Its schedule: the table's title and its columns' names, its lines,
+    -- and a button for one more.
+    local scheduleLabel = settings:CreateFontString(nil, "ARTWORK", "GameFontNormalSmall")
+    scheduleLabel:SetPoint("TOPLEFT", 14, -74)
+    scheduleLabel:SetText(("%s |cff808080%s|r"):format(L["Schedule"], L["(optional)"]))
+    local headers = { { L["Instance"], 16 }, { L["Day"], 190 }, { L["Time"], 294 } }
+    for _, header in ipairs(headers) do
+        local text = settings:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
+        text:SetPoint("TOPLEFT", header[2], -90)
+        text:SetText(header[1])
+    end
+    -- Over each role's places, its icon, level with the other headers (the
+    -- game's micro icons fill about half of their size).
+    settings.RoleIcons = {}
+    for role, x in ipairs({ 431, 467, 503 }) do
+        local icon = settings:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
+        icon:SetPoint("TOP", settings, "TOPLEFT", x, -82)
+        icon:SetText(CreateAtlasMarkup(UI.RoleAtlas(role), UI.SETTINGS_ROLE_ICON, UI.SETTINGS_ROLE_ICON))
+        settings.RoleIcons[role] = icon
+    end
+    settings.Lines = {}
+    for index = 1, MAX_LINES do
+        settings.Lines[index] = CreateLineRow(index)
+    end
+    settings.AddLine = UI.Button(settings, L["Add a line"], function()
+        if #editing.e < MAX_LINES then
+            TakeBoxes()
+            editing.e[#editing.e + 1] = {}
+            RefreshSettings()
         end
     end)
 
@@ -549,12 +650,13 @@ function TeamsView.OpenSettings(id)
     if not settings then
         CreateSettings()
     end
-    editing = { id = id, n = team.n, d = team.d or 0, h = team.h, mi = team.mi, r = {} }
-    for place, slots in pairs(team.r) do
-        editing.r[place] = { t = slots.t, h = slots.h, d = slots.d }
-    end
+    -- (Lines past those the window shows, kept as they are.)
+    editing = { id = id, n = team.n, k = team.k or Teams.RAIDS, e = Teams.CopyLines(team.e) }
     settings.Error:SetText("")
     settings.Name:SetText(editing.n)
+    for _, check in ipairs(settings.Kinds) do
+        check:SetChecked(Teams.Does(editing, check.eventType))
+    end
     RefreshSettings()
     settings:Show()
     settings.Name:SetFocus()
@@ -590,12 +692,115 @@ local function InitTeamRow(button, element)
     button.Selected:SetShown(element.team.id == selectedID)
 end
 
--- Adds a guild member to the team shown, by name: as a starter dealing
--- damage, until moved.
+-- The guild's members not in the team whose name has the text typed (any
+-- case, without a realm), as Bot'tar Sync's searches find theirs: the one
+-- called so first, then those with a word that starts with it, then the
+-- rest, each by name. nil while nothing is typed.
+function TeamsView.Suggestions(team, text)
+    local query = strtrim(text or ""):gsub("%-.*$", ""):lower()
+    if query == "" then
+        return nil
+    end
+    local exact, first, rest = {}, {}, {}
+    for guid, entry in pairs(ns.Roster.members) do
+        local name = type(entry.n) == "string" and entry.n:gsub("%-.*$", "") or nil
+        if name and not (team and team.m[guid]) then
+            local lower = name:lower()
+            local at = lower:find(query, 1, true)
+            local match = { guid = guid, name = name, class = entry.c, key = lower }
+            if lower == query then
+                exact[#exact + 1] = match
+            elseif at == 1 or (at and lower:sub(at - 1, at - 1):find("[%s%._]")) then
+                first[#first + 1] = match
+            elseif at then
+                rest[#rest + 1] = match
+            end
+        end
+    end
+    local function ByName(a, b)
+        return a.key < b.key
+    end
+    table.sort(first, ByName)
+    table.sort(rest, ByName)
+    for _, list in ipairs({ first, rest }) do
+        for _, match in ipairs(list) do
+            exact[#exact + 1] = match
+        end
+    end
+    return exact
+end
+
+-- The suggestions over the box, the chosen one marked (the first, until
+-- the arrows choose another), and how many more there are.
+local function UpdateSuggestions()
+    local list = view.Suggestions
+    local matches = TeamsView.Suggestions(Selected(), view.Add:GetText())
+    list.matches = matches
+    if not matches or #matches == 0 then
+        list.selected = nil
+        list:Hide()
+        return
+    end
+    local shown = math.min(#matches, MAX_SUGGESTIONS)
+    list.selected = math.max(1, math.min(list.selected or 1, shown))
+    for index, row in ipairs(list.Rows) do
+        local match = index <= shown and matches[index]
+        row.match = match or nil
+        if match then
+            row.Text:SetText(UI.ClassColored(match.name, match.class))
+            row.Selected:SetShown(index == list.selected)
+        end
+        row:SetShown(match and true or false)
+    end
+    local lines = shown
+    if #matches > shown then
+        list.More:SetText(L["%d more: keep typing."]:format(#matches - shown))
+        list.More:SetPoint("TOPLEFT", 10, -6 - shown * SUGGESTION_HEIGHT)
+        lines = shown + 1
+    else
+        list.More:SetText("")
+    end
+    list:SetHeight(lines * SUGGESTION_HEIGHT + 12)
+    list:Show()
+end
+
+-- Up and down choose among the suggestions.
+local function SuggestionArrow(_, key)
+    local list = view.Suggestions
+    local count = list:IsShown() and list.matches and math.min(#list.matches, MAX_SUGGESTIONS) or 0
+    if count == 0 then
+        return
+    end
+    if key == "UP" then
+        list.selected = list.selected > 1 and list.selected - 1 or count
+    elseif key == "DOWN" then
+        list.selected = list.selected < count and list.selected + 1 or 1
+    end
+    UpdateSuggestions()
+end
+
+-- Adds a guild member to the team shown: as a starter dealing damage,
+-- until moved. The box stays ready for the next.
+local function AddGuid(team, guid)
+    view.AddError:SetText("")
+    if not team.m[guid] then
+        Teams.SetMember(team.id, guid, Events.DAMAGE, false)
+    end
+    view.Add:SetText("")
+    UpdateSuggestions()
+end
+
+-- Enter: the suggestion chosen, else the name typed.
 local function AddMember()
     local team = Selected()
     local text = strtrim(view.Add:GetText() or "")
     if not team or text == "" then
+        return
+    end
+    local list = view.Suggestions
+    local chosen = list:IsShown() and list.matches and list.selected and list.matches[list.selected]
+    if chosen then
+        AddGuid(team, chosen.guid)
         return
     end
     local guid = Events.FindMember(text)
@@ -603,11 +808,45 @@ local function AddMember()
         view.AddError:SetText(L["No guild member is called %s."]:format(text))
         return
     end
-    view.AddError:SetText("")
-    if not team.m[guid] then
-        Teams.SetMember(team.id, guid, Events.DAMAGE, false)
+    AddGuid(team, guid)
+end
+
+-- The list of suggestions, over the box (it is at the window's bottom), on
+-- the game's tooltip backdrop.
+local function CreateSuggestions()
+    local list = CreateFrame("Frame", nil, view.Detail, "TooltipBackdropTemplate")
+    list:SetPoint("BOTTOMLEFT", view.Add, "TOPLEFT", -8, 2)
+    list:SetWidth(SUGGESTIONS_WIDTH)
+    list:SetFrameLevel(view.Detail:GetFrameLevel() + 20)
+    list:EnableMouse(true)
+    list:Hide()
+    list.Rows = {}
+    for index = 1, MAX_SUGGESTIONS do
+        local row = CreateFrame("Button", nil, list)
+        row:SetHeight(SUGGESTION_HEIGHT)
+        row:SetPoint("TOPLEFT", 6, -6 - (index - 1) * SUGGESTION_HEIGHT)
+        row:SetPoint("RIGHT", -6, 0)
+        row.Text = row:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+        row.Text:SetPoint("LEFT", 4, 0)
+        row.Text:SetPoint("RIGHT", -4, 0)
+        row.Text:SetJustifyH("LEFT")
+        row.Text:SetWordWrap(false)
+        row.Selected = row:CreateTexture(nil, "BACKGROUND")
+        row.Selected:SetAllPoints()
+        row.Selected:SetTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight")
+        row.Selected:SetBlendMode("ADD")
+        row.Selected:SetAlpha(0.5)
+        row:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
+        row:SetScript("OnClick", function(self)
+            local team = Selected()
+            if team and self.match then
+                AddGuid(team, self.match.guid)
+            end
+        end)
+        list.Rows[index] = row
     end
-    view.Add:SetText("")
+    list.More = list:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
+    view.Suggestions = list
 end
 
 function TeamsView.Create(parent)
@@ -626,10 +865,9 @@ function TeamsView.Create(parent)
     view.Teams = NameList(listFrame, InitTeamRow, ROW_HEIGHT)
     view.Teams:SetPoint("TOPLEFT", 2, -2)
     view.Teams:SetPoint("BOTTOMRIGHT", -14, 2)
-    view.NoTeams = listFrame:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
-    view.NoTeams:SetPoint("TOPLEFT", 8, -8)
-    view.NoTeams:SetPoint("RIGHT", -8, 0)
-    view.NoTeams:SetJustifyH("LEFT")
+    -- None yet: said in the middle, as the events' lists say theirs.
+    view.NoTeams = view:CreateFontString(nil, "ARTWORK", "GameFontDisable")
+    view.NoTeams:SetPoint("CENTER")
     view.NoTeams:SetText(L["No teams yet."])
 
     -- The team chosen, on the right.
@@ -645,8 +883,22 @@ function TeamsView.Create(parent)
     view.Info:SetPoint("RIGHT", -4, 0)
     view.Info:SetJustifyH("LEFT")
     view.Info:SetJustifyV("TOP")
-    view.Info:SetHeight(24)
+    -- Two lines, with the roles' icons in them, down to where the columns
+    -- start.
+    view.Info:SetHeight(26)
     view.Info:SetMaxLines(2)
+    -- The whole schedule, a line each, when two lines cannot hold it.
+    view.InfoHover = CreateFrame("Frame", nil, view.Detail)
+    view.InfoHover:SetAllPoints(view.Info)
+    view.InfoHover:EnableMouse(true)
+    UI.SetTooltip(view.InfoHover, function()
+        local team = Selected()
+        return team and team.n or ""
+    end, function()
+        local team = Selected()
+        local lines = team and TeamsView.LineTexts(team) or {}
+        return #lines > 0 and table.concat(lines, "\n") or nil
+    end)
     view.Delete = UI.Button(view.Detail, L["Delete team"], function()
         local team = Selected()
         if not team then
@@ -687,7 +939,27 @@ function TeamsView.Create(parent)
     view.Add:SetAutoFocus(false)
     view.Add:SetMaxLetters(48)
     view.Add:SetScript("OnEnterPressed", AddMember)
-    view.Add:SetScript("OnEscapePressed", view.Add.ClearFocus)
+    -- Suggestions as they type: the guild's members by that name.
+    CreateSuggestions()
+    -- After the template's own scripts (its highlight on focus).
+    view.Add:HookScript("OnTextChanged", function(_, userInput)
+        if userInput then
+            view.Suggestions.selected = 1
+        end
+        UpdateSuggestions()
+    end)
+    view.Add:SetScript("OnArrowPressed", SuggestionArrow)
+    view.Add:SetScript("OnEscapePressed", function(self)
+        self:ClearFocus()
+        view.Suggestions:Hide()
+    end)
+    -- Clicking elsewhere hides them; a click on one of them still takes it.
+    view.Add:HookScript("OnEditFocusLost", function()
+        if not view.Suggestions:IsMouseOver() then
+            view.Suggestions:Hide()
+        end
+    end)
+    view.Add:HookScript("OnEditFocusGained", UpdateSuggestions)
     view.AddError = view.Detail:CreateFontString(nil, "ARTWORK", "GameFontRedSmall")
     view.AddError:SetPoint("LEFT", view.Add, "RIGHT", 8, 0)
     view.AddError:SetPoint("RIGHT", -2, 0)
@@ -700,6 +972,7 @@ function TeamsView.Select(id)
     selectedID = id
     if view and view.AddError then
         view.AddError:SetText("")
+        view.Suggestions:Hide()
     end
     TeamsView.Refresh()
 end
@@ -732,21 +1005,23 @@ function TeamsView.Refresh()
     end
     local manager = Teams.MayManage(team)
     view.Title:SetText(team.n)
-    local info = {}
-    info[#info + 1] = TeamsView.ScheduleText(team) or L["No days set"]
-    local raids = TeamsView.RaidsText(team)
-    if raids then
-        info[#info + 1] = raids
-    end
-    view.Info:SetText(table.concat(info, "  ·  "))
+    local lines = TeamsView.LineTexts(team)
+    view.Info:SetText(#lines > 0 and table.concat(lines, "  ·  ") or L["No schedule set"])
     view.Settings:SetShown(manager)
     view.Delete:SetShown(Teams.MayCreate())
     for _, widget in ipairs({ view.AddLabel, view.Add, view.AddError }) do
         widget:SetShown(manager)
     end
+    -- Those already in the team, by a change from elsewhere, no longer
+    -- suggested.
+    if not manager then
+        view.Suggestions:Hide()
+    elseif view.Suggestions:IsShown() then
+        UpdateSuggestions()
+    end
     for role, column in ipairs(view.Columns) do
         local starters, bench = MembersIn(team, role, false), MembersIn(team, role, true)
-        column.Header:SetText(("%s %d"):format(UI.RolesName(role), #starters))
+        column.Header:SetText(UI.ColumnHeaderText(role, #starters))
         for _, part in ipairs({ { column.Starters, starters, L["Starters"] }, { column.Bench, bench, L["Bench"] } }) do
             local frame, guids, label = part[1], part[2], part[3]
             frame.Label:SetText(("%s (%d)"):format(label, #guids))

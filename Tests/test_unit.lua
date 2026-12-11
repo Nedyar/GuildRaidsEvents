@@ -58,11 +58,16 @@ local record = {
         [2773005] = { at = now - 5, cr = "Player-1-0000000B", de = "Made in the calendar.", l = {} },
     },
     tt = {
-        t1abc = { at = now, n = "Thursday team", d = 17, h = 21, mi = 30, r = { [836] = { t = 2, h = 3, d = 15 } },
+        -- Zul'Gurub on Monday and Tuesday at 19:00, Thursday at no hour,
+        -- 20:30 on no day, Onyxia on no day at no hour.
+        t1abc = { at = now, n = "Thursday team", k = 3, e = {
+                { ii = 836, sl = { t = 2, h = 3, d = 15 }, wd = 2, tm = 1140 },
+                { ii = 836, sl = { t = 2, h = 3, d = 15 }, wd = 3, tm = 1140 },
+                { wd = 5 }, { tm = 1230 }, { ii = 838, sl = { t = 4, h = 10, d = 26 } } },
             l = { ["Player-1-0000000C"] = 2, ["Player-1-0000000D"] = 1 },
             m = { ["Player-1-0000000C"] = { ro = 1 }, ["Player-1-0000000D"] = { ro = 3, s = true } } },
         t1abd = { at = now - 1, x = true },
-        t1abe = { at = now - 2, n = "No days", d = 0, r = {}, l = {}, m = {} },
+        t1abe = { at = now - 2, n = "No schedule", e = {}, l = {}, m = {} },
     },
     et = { t2abc = "t1abc" },
     cf = { t = now, br = { "Player-1-0000000F" } },
@@ -85,6 +90,31 @@ local function Older(dropped)
     older:Str(bareString:sub(bareReader.pos, bareReader.pos + bareLength - 1 - dropped))
     return pcall(Pack.ReadRecord, Pack.Reader(older:Result()))
 end
+-- Teams as the first test builds packed them (days as bits, one hour for
+-- them all or each day's, then raids with their places): each day and
+-- each raid read as a line.
+local emptyTeam = { n = "Solo Name", t = now, av = 100,
+    tt = { t1old = { at = now, n = "Legacy team", e = {}, l = {}, m = {} } } }
+local emptyReader = Pack.Reader(Pack.RecordString(GUID, emptyTeam))
+local emptyLength = emptyReader:UInt()
+local emptyBody = emptyReader.s:sub(emptyReader.pos, emptyReader.pos + emptyLength - 1)
+local NEW_TEAM = "\8\11Legacy team\0\0\0"  -- lines, no lines, leaders, members
+local teamAt = emptyBody:find(NEW_TEAM, 1, true)
+local function Legacy(packed)
+    local legacy = Pack.Writer()
+    legacy:Str(emptyBody:sub(1, teamAt - 1) .. packed .. emptyBody:sub(teamAt + #NEW_TEAM))
+    local ok, _, legacyBack = pcall(Pack.ReadRecord, Pack.Reader(legacy:Result()))
+    return ok and legacyBack.tt.t1old.e
+end
+H.check(teamAt ~= nil, "(a team packed as lines found)")
+-- Sunday and Thursday at 21:30; Zul'Gurub (836: 196 6), 2/3/15.
+H.check(ns.Same(Legacy("\2\11Legacy team\17\21\30\1\196\6\2\3\15\0\0"),
+    { { wd = 1, tm = 1290 }, { wd = 5, tm = 1290 }, { ii = 836, sl = { t = 2, h = 3, d = 15 } } }),
+    "a team packed with one hour for all its days still reads, that hour on each")
+-- Sunday at 21:30, Monday at no hour, Thursday at 19:00; no raids.
+H.check(ns.Same(Legacy("\4\11Legacy team\19\21\30\255\19\0\0\0\0"),
+    { { wd = 1, tm = 1290 }, { wd = 2 }, { wd = 5, tm = 1140 } }), "and one packed with each day's hour")
+H.check(ns.Same(Legacy("\0\11Legacy team\0\0\0\0"), {}), "and one with nothing")
 local olderOK, olderGUID, olderBack = Older(1)
 H.check(olderOK and olderGUID == GUID and olderBack.et == nil, "a record packed before events' teams still reads")
 olderOK, olderGUID, olderBack = Older(2)
@@ -159,7 +189,20 @@ H.eq(Without(function(r) r.cs[2773004].cr = "nope" end).cs[2773004], nil, "a lis
 H.eq(Without(function(r) r.cs[0.5] = r.cs[2773004] end).cs[0.5], nil, "a list of no calendar event left out")
 H.check(ns.Same(clean.tt, record.tt) and ns.Same(clean.et, record.et), "teams and events' teams pass")
 H.eq(Without(function(r) r.tt.t1abc.n = "" end).tt.t1abc, nil, "a team with no name left out")
-H.eq(Without(function(r) r.tt.t1abc.h = 24 end).tt.t1abc, nil, "a team at no hour left out")
+local function LinesWithout(change)
+    local lines = Without(function(r)
+        change(r.tt.t1abc.e)
+    end).tt.t1abc.e
+    return #lines, lines
+end
+H.eq(Without(function(r) r.tt.t1abc.k = 8 end).tt.t1abc.k, nil, "kinds none of raids, dungeons and PvP left out (raids alone)")
+H.eq(Without(function(r) r.tt.t1abc.k = 0 end).tt.t1abc.k, nil, "and no kind at all")
+H.eq((LinesWithout(function(e) e[1].tm = 1440 end)), 4, "a line at no hour left out")
+H.eq((LinesWithout(function(e) e[3].wd = 8 end)), 4, "a line on no weekday left out")
+H.eq((LinesWithout(function(e) e[5].sl = nil end)), 4, "a raid with no places left out")
+H.eq((LinesWithout(function(e) e[6] = {} end)), 5, "an empty line left out")
+local _, placesOnDay = LinesWithout(function(e) e[3].sl = { t = 1, h = 1, d = 1 } end)
+H.check(placesOnDay[3].wd == 5 and placesOnDay[3].sl == nil, "places with no raid left out, the line kept")
 H.eq(Without(function(r) r.tt.t1abc.m["Player-1-0000000C"].ro = 4 end).tt.t1abc.m["Player-1-0000000C"], nil,
     "a member in no role left out")
 H.eq(Without(function(r) r.tt.t1abc.l["Player-1-0000000C"] = 3 end).tt.t1abc.l["Player-1-0000000C"], nil,
@@ -389,7 +432,7 @@ Refresh()
 H.section("Teams: who makes and changes them")
 local Teams = ns.Teams
 local function TeamVersion(by, at, name, ranks, x)
-    guild.members[by].tt = { tm1 = x and { at = at, x = true } or { at = at, n = name, d = 0, r = {}, l = ranks,
+    guild.members[by].tt = { tm1 = x and { at = at, x = true } or { at = at, n = name, e = {}, l = ranks,
         m = { [member] = { ro = 1 }, [bridge] = { ro = 2, s = true } } } }
     Events.Invalidate()
 end
@@ -433,13 +476,57 @@ TeamVersion(officer, now - 40, "Core", { [member] = Teams.LEADER, [bridge] = Tea
 guild.members[member].tt, guild.members[bridge].tt, guild.members[other].tt = nil, nil, nil
 Events.Invalidate()
 -- When it raids.
-local thursday = Teams.Get("tm1")
-thursday.d, thursday.h, thursday.mi = Teams.DaysWith(0, 5, true), 21, 30
-local nextRaid = Teams.NextStart(thursday)
-local nextDate = Events.DateOf(nextRaid)
-H.check(nextDate.weekday == 5 and nextDate.hour == 21 and nextDate.minute == 30 and nextRaid > Events.Now()
-    and nextRaid <= Events.Now() + 7 * 86400, "its next raid: the next Thursday at 21:30")
-H.eq(Teams.NextStart({ d = 0, h = 21 }), nil, "none with no days")
+-- Zul'Gurub on Mondays at 19:00 and Saturdays at 17:00, Thursdays at no
+-- hour, 20:30 on no day; 22 November 2026 is a Sunday.
+local ZG = { t = 2, h = 5, d = 13 }
+local schedule = { e = { { ii = 836, sl = ZG, wd = 2, tm = 19 * 60 }, { ii = 836, sl = ZG, wd = 7, tm = 17 * 60 },
+    { wd = 5 }, { tm = 20 * 60 + 30 } } }
+local line, start = Teams.NextLine(schedule, nil, Events.Naive(2026, 11, 22, 12, 0))
+H.check(line == schedule.e[1] and start == Events.Naive(2026, 11, 23, 19, 0), "its next line: Monday's, at its hour")
+line, start = Teams.NextLine(schedule, nil, Events.Naive(2026, 11, 23, 18, 0))
+H.check(line == schedule.e[1] and start == Events.Naive(2026, 11, 23, 19, 0), "on Monday before it, that one")
+line, start = Teams.NextLine(schedule, nil, Events.Naive(2026, 11, 23, 20, 0))
+H.check(line == schedule.e[3] and start == Events.Naive(2026, 11, 26, 0, 0), "after it, Thursday's, at no hour")
+line, start = Teams.NextLine(schedule, 836, Events.Naive(2026, 11, 23, 20, 0))
+H.check(line == schedule.e[2] and start == Events.Naive(2026, 11, 28, 17, 0), "Zul'Gurub's next: Saturday's")
+line, start = Teams.NextLine(schedule, 836, Events.Naive(2026, 11, 28, 18, 0))
+H.check(line == schedule.e[1] and start == Events.Naive(2026, 11, 30, 19, 0), "and after Saturday's, the next Monday's")
+line, start = Teams.NextLine({ e = { { tm = 20 * 60 + 30 }, { ii = 838, sl = ZG } } }, nil, Events.Naive(2026, 11, 22, 12, 0))
+H.check(line ~= nil and line.tm == 1230 and start == nil, "with no day on any line, the first line")
+H.eq(Teams.NextLine(schedule, 838), nil, "none for a raid on no line")
+H.check(Teams.HasPlace(schedule, 836) and not Teams.HasPlace(schedule, 838), "which places it has")
+-- Each icon its own square of the sheet (Tests/game.lua), without its clear
+-- margin, 12 pixels.
+local zgPlaces = "|T4000000:12:12:0:0:10000:10000:550:1950:1100:3900|t2 |T4000000:12:12:0:0:10000:10000:3050:4450:1100:3900|t5 "
+    .. "|T4000000:12:12:0:0:10000:10000:5550:6950:1100:3900|t13"
+H.eq(ns.UI.PlacesText(ZG), zgPlaces, "a raid's places: each number after its role's icon, the group finder's")
+H.check(ns.Same(ns.TeamsView.LineTexts(schedule), { "Zul'Gurub (" .. zgPlaces .. ") Monday 19:00",
+    "Zul'Gurub (" .. zgPlaces .. ") Saturday 17:00", "Thursday", "20:30" }), "its lines as the view shows them")
+local places = ns.UI.DefaultPlaces
+H.check(ns.Same(places(838), { t = 4, h = 10, d = 26 }) and ns.Same(places(836), { t = 2, h = 5, d = 13 })
+    and ns.Same(places(1000), { t = 2, h = 3, d = 5 }), "a raid's places at first: as many as it takes (40, 20; 10 if unknown)")
+H.check(ns.Same(places(797), { t = 1, h = 1, d = 3 }), "a dungeon's, a group of five: a tank, a healer and three damage")
+H.check(ns.UI.PlaceType(836) == 0 and ns.UI.PlaceType(797) == 1 and ns.UI.PlaceType(932) == 2
+    and ns.UI.PlaceType(ns.UI.WORLD_PVP) == 2 and ns.UI.PlaceType(1000) == nil, "each place's type")
+-- Each place's icon, by its map; none for one with no map in the list.
+H.eq(ns.UI.PlaceIcon(838), "Interface\\Icons\\achievement_boss_onyxia", "a place's icon, by its map (Onyxia's Lair: 249)")
+H.eq(ns.UI.PlaceIcon(796), nil, "none for a place whose map the list has not")
+H.eq(ns.UI.PlaceIcon(ns.UI.WORLD_PVP), "Interface\\Icons\\achievement_bg_killingblow_most", "world PvP's")
+ns.UI.PLACE_ICON_ACTIVITIES[836] = "inv_misc_head_dragon_01"
+H.eq(ns.UI.PlaceIcon(836), "Interface\\Icons\\inv_misc_head_dragon_01", "an activity's own, over its map's")
+ns.UI.PLACE_ICON_ACTIVITIES[836] = nil
+H.eq(ns.UI.PlaceIcon(836), "Interface\\Icons\\achievement_boss_hakkar", "(Zul'Gurub's: 309)")
+-- The kinds of events a team does.
+H.check(Teams.Does({}, 0) and not Teams.Does({}, 1), "a team that says none does raids alone")
+H.check(Teams.Does({ k = 6 }, 1) and Teams.Does({ k = 6 }, 2) and not Teams.Does({ k = 6 }, 0) and not Teams.Does({ k = 7 }, 3),
+    "a bit for each kind; meetings and others are none")
+H.check(Teams.KindsWith(1, 1, true) == 3 and Teams.KindsWith(3, 0, false) == 2 and Teams.KindsWith(3, 1, true) == 3
+    and Teams.KindsWith(2, 0, false) == 2, "kinds added and taken out")
+local mixed = { e = { { ii = 836, wd = 2 }, { ii = 797, wd = 4 }, { wd = 6 } } }
+line = Teams.NextLine(mixed, nil, Events.Naive(2026, 11, 22, 12, 0), function(one)
+    return not one.ii or ns.UI.PlaceType(one.ii) == 1
+end)
+H.check(line == mixed.e[2], "the next line of those it takes: a dungeon's (Wednesday), not Monday's raid")
 -- An event of the team's: its leaders and moderators moderate it once in
 -- its list.
 local namedBefore, bridgeAnswers = guild.members[member].mo, guild.members[bridge].su
@@ -454,6 +541,25 @@ guild.members[member].mo = { [eventKey] = { [bridge] = { on = false, at = now } 
 Refresh()
 H.check(not Events.IsModerator(event, bridge), "unless taken back since, as in the game's calendar")
 guild.members[member].et, guild.members[member].mo, guild.members[bridge].su = nil, namedBefore, bridgeAnswers
+guild.members[officer].tt = nil
+Refresh()
+-- The organizer of an event of a team they are in: signed up with their
+-- role in the team, not their usual one.
+local teamRole = ns.Roles.Default() == 1 and 2 or 1
+guild.members[officer].tt = { tm9 = { at = now, n = "Core", e = {}, l = {}, m = { [solo.guid] = { ro = teamRole } } } }
+Refresh()
+local teamCreated = Events.Create({ ty = 0, ti = "Onyxia", tm = Events.Now() + 2 * 86400, de = "", ml = 60, tq = "tm9" })
+local own = guild.members[solo.guid]
+H.check(teamCreated ~= nil and own.su[teamCreated].ro == teamRole and ns.Roles.Default() ~= teamRole,
+    "the organizer of an event of a team they are in: signed up with their team's role")
+for index, one in ipairs(own.ev) do
+    if solo.guid .. "/" .. one.id == teamCreated then
+        table.remove(own.ev, index)
+        own.et[one.id] = nil
+        break
+    end
+end
+own.su[teamCreated], own.ms[teamCreated] = nil, nil
 guild.members[officer].tt = nil
 Refresh()
 

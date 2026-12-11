@@ -1,6 +1,6 @@
 -- EventList.lua: the list of the guild's events in the Raids & Events tab
 -- (GuildTab.lua): upcoming ones, the soonest first, or those of the last
--- week, the latest first. Each row: the event type's icon, the title, when
+-- week, the latest first. Each row: its place's icon (else its type's: UI.EventIcon), the title, when
 -- it is, its type and organizer, how many signed up in each role, and the
 -- player's answer. The notification mark shows on the rows of upcoming
 -- events the player had not seen when the tab opened, until they point at
@@ -115,7 +115,7 @@ local function InitRow(row, element)
     local event = element.event
     row.event = event
     local signUps = Events.SignUps(event)
-    row.Icon:SetTexture(UI.TYPE_ICONS[event.ty])
+    row.Icon:SetTexture(UI.EventIcon(event.ty, event.ii))
     row.Title:SetText(UI.EventTitle(event))
     row.When:SetText(L["%s  ·  %s  ·  by %s"]:format(UI.DateText(event.tm), UI.KindText(event),
         Events.MemberName(event.owner) or "?"))

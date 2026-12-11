@@ -27,7 +27,7 @@ Pack.LIMITS = {
     perEvent = 1000, -- statuses, outside sign-ups or moderators in one event: a guild's members at most
                      -- (and a team's members, leaders and moderators)
     teams = 100,     -- teams a record holds (an officer's client keeps every team: Teams.lua)
-    teamRaids = 40,  -- raids one team keeps places for
+    teamLines = 40,  -- lines of one team's schedule
     slots = 40,      -- places of one role
     level = 255,
     bridges = 20,    -- characters the guild master lets add outside sign-ups
@@ -70,11 +70,12 @@ Pack.LIMITS = {
 --       de = its description, l = { [GUID] = { s = calendar status, m =
 --       moderator, r = time of the answer, 0 unknown } } } } (packed after
 --       ra; CalendarLists.lua says which lines it keeps),
---   tt = the guild's raid teams as it last wrote them, or as an officer's
+--   tt = the guild's teams as it last wrote them, or as an officer's
 --       client keeps them (Teams.lua): { [team ID] = { at = time, x =
---       deleted, n = name, d = its days (a bit for each weekday, 1 Sunday
---       ... 7 Saturday), h, mi = its hour and minute (nil: none), r = its
---       raids { [Group Finder activity] = { t, h, d } places }, l =
+--       deleted, n = name, e = its schedule, lines in order, each with
+--       any of ii = a raid (Group Finder activity) with sl = { t, h, d }
+--       its places per role, wd = a weekday (1 Sunday ... 7 Saturday),
+--       tm = an hour (minutes after midnight), l =
 --       { [GUID] = 1 moderator, 2 leader }, m = { [GUID] = { ro = role,
 --       s = on the bench } } } } (packed after cs),
 --   et = the team each of its events is for: { [event ID] = team ID }
@@ -367,9 +368,18 @@ local function ReadLists(reader)
     return lists
 end
 
--- The raid teams (tt), by team ID. A team's flags: deleted, and whether it
--- has an hour.
-local TEAM_DELETED, TEAM_TIME = 1, 2
+-- The teams (tt), by team ID. A team's flags: deleted; TEAM_KINDS, the
+-- kinds of events it does (a byte after its name; raids alone without
+-- it); and TEAM_LINES, its schedule as lines, in order, each with its own
+-- flags (a place with its places per role, a weekday, an hour). Without
+-- TEAM_LINES, a team as the first test builds wrote it (read, not
+-- written, so that records saved then still load): its days (a bit for
+-- each weekday), one hour for them all (ONE_TIME) or each day's
+-- (DAY_TIMES, NO_HOUR for none), then its raids with their places; each
+-- day and each raid becomes a line.
+local TEAM_DELETED, ONE_TIME, DAY_TIMES, TEAM_LINES, TEAM_KINDS = 1, 2, 4, 8, 16
+local LINE_RAID, LINE_DAY, LINE_TIME = 1, 2, 4
+local NO_HOUR = 255
 
 local function WriteTeams(writer, teams)
     local ids = SortedKeys(teams)
@@ -378,22 +388,29 @@ local function WriteTeams(writer, teams)
         local team = teams[id]
         writer:Str(id)
         writer:UInt(team.at)
-        writer:Byte((team.x and TEAM_DELETED or 0) + (team.h and TEAM_TIME or 0))
+        writer:Byte(team.x and TEAM_DELETED or TEAM_LINES + (team.k and TEAM_KINDS or 0))
         if not team.x then
             writer:Str(team.n or "")
-            writer:Byte(team.d or 0)
-            if team.h then
-                writer:Byte(team.h)
-                writer:Byte(team.mi or 0)
+            if team.k then
+                writer:Byte(team.k)
             end
-            local raids = SortedKeys(team.r)
-            writer:UInt(#raids)
-            for _, place in ipairs(raids) do
-                local slots = team.r[place]
-                writer:UInt(place)
-                writer:Byte(slots.t)
-                writer:Byte(slots.h)
-                writer:Byte(slots.d)
+            local lines = team.e or {}
+            writer:UInt(#lines)
+            for _, line in ipairs(lines) do
+                writer:Byte((line.ii and LINE_RAID or 0) + (line.wd and LINE_DAY or 0) + (line.tm and LINE_TIME or 0))
+                if line.ii then
+                    writer:UInt(line.ii)
+                    writer:Byte(line.sl.t)
+                    writer:Byte(line.sl.h)
+                    writer:Byte(line.sl.d)
+                end
+                if line.wd then
+                    writer:Byte(line.wd)
+                end
+                if line.tm then
+                    writer:Byte(math.floor(line.tm / 60))
+                    writer:Byte(line.tm % 60)
+                end
             end
             local ranked = SortedKeys(team.l)
             writer:UInt(#ranked)
@@ -426,14 +443,47 @@ local function ReadTeams(reader)
             team.x = true
         else
             team.n = reader:Str(LIMITS.title)
-            team.d = reader:Byte()
-            if Has(flags, TEAM_TIME) then
-                team.h, team.mi = reader:Byte(), reader:Byte()
+            if Has(flags, TEAM_KINDS) then
+                team.k = reader:Byte()
             end
-            team.r, team.l, team.m = {}, {}, {}
-            for _ = 1, Count(reader, LIMITS.teamRaids, "team raids") do
-                local place = reader:UInt()
-                team.r[place] = { t = reader:Byte(), h = reader:Byte(), d = reader:Byte() }
+            team.e, team.l, team.m = {}, {}, {}
+            if Has(flags, TEAM_LINES) then
+                for _ = 1, Count(reader, LIMITS.teamLines, "team lines") do
+                    local lineFlags, line = reader:Byte(), {}
+                    if Has(lineFlags, LINE_RAID) then
+                        line.ii = reader:UInt()
+                        line.sl = { t = reader:Byte(), h = reader:Byte(), d = reader:Byte() }
+                    end
+                    if Has(lineFlags, LINE_DAY) then
+                        line.wd = reader:Byte()
+                    end
+                    if Has(lineFlags, LINE_TIME) then
+                        local hour = reader:Byte()
+                        line.tm = hour * 60 + reader:Byte()
+                    end
+                    team.e[#team.e + 1] = line
+                end
+            else
+                local days = reader:Byte()
+                local oneTime
+                if Has(flags, ONE_TIME) then
+                    local hour = reader:Byte()
+                    oneTime = hour * 60 + reader:Byte()
+                end
+                for weekday = 1, 7 do
+                    if math.floor(days / 2 ^ (weekday - 1)) % 2 == 1 then
+                        local line = { wd = weekday, tm = oneTime }
+                        if Has(flags, DAY_TIMES) then
+                            local hour = reader:Byte()
+                            line.tm = hour ~= NO_HOUR and hour * 60 + reader:Byte() or nil
+                        end
+                        team.e[#team.e + 1] = line
+                    end
+                end
+                for _ = 1, Count(reader, LIMITS.teamLines, "team raids") do
+                    local place = reader:UInt()
+                    team.e[#team.e + 1] = { ii = place, sl = { t = reader:Byte(), h = reader:Byte(), d = reader:Byte() } }
+                end
             end
             for _ = 1, Count(reader, LIMITS.perEvent, "team leaders") do
                 local guid = reader:Str(LIMITS.text)

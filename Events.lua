@@ -539,6 +539,9 @@ function Events.SignUps(event)
         if given and given.at > (answer.at or 0) then
             answer.ro = given.ro
         end
+        -- With none (an answer given in the calendar by a member without
+        -- the addon): the one they have in the event's team.
+        answer.ro = answer.ro or Events.TeamRole(event, guid)
         list[#list + 1] = answer
     end
     table.sort(list, function(a, b)
@@ -548,6 +551,14 @@ function Events.SignUps(event)
         return a.guid < b.guid
     end)
     return list
+end
+
+-- The role a member has in the event's team (Teams.lua), for an event of
+-- a team's they are in; nil otherwise.
+function Events.TeamRole(event, guid)
+    local team = event and event.tq and ns.Teams.Get(event.tq)
+    local member = team and team.m[guid]
+    return member and member.ro or nil
 end
 
 -- How many are in each role, those signed up or confirmed only (not those
@@ -662,14 +673,17 @@ local function OwnBase(record, key)
 end
 
 -- The organizer of a new event is signed up and confirmed in it, as the
--- game's calendar does with its creator, with their default role
--- (Roles.lua); they may answer otherwise later.
-local function SignUpOrganizer(record, key, at)
+-- game's calendar does with its creator, with the role they have in its
+-- team (teamID), if they are in it, else their default role (Roles.lua);
+-- they may answer otherwise later.
+local function SignUpOrganizer(record, key, at, teamID)
     if not HasRoom(record.su, key, LIMITS.signUps) or not HasRoom(record.ms, key, LIMITS.statusEvents) then
         return
     end
+    local team = teamID and ns.Teams.Get(teamID)
+    local member = team and team.m[ns.playerGUID]
     record.su = record.su or {}
-    record.su[key] = { st = Events.SIGNED, ro = ns.Roles.Default(), at = at }
+    record.su[key] = { st = Events.SIGNED, ro = member and member.ro or ns.Roles.Default(), at = at }
     record.ms = record.ms or {}
     record.ms[key] = record.ms[key] or {}
     record.ms[key][ns.playerGUID] = { st = Events.CONFIRMED, at = at }
@@ -701,7 +715,7 @@ local function MakeNext(record, base, at)
     if record.et and record.et[base.id] then
         record.et[nextEvent.id] = record.et[base.id]
     end
-    SignUpOrganizer(record, ns.playerGUID .. "/" .. nextEvent.id, at)
+    SignUpOrganizer(record, ns.playerGUID .. "/" .. nextEvent.id, at, record.et and record.et[nextEvent.id])
 end
 
 -- Creates an event organized by the player (a weekly one with next week's).
@@ -725,7 +739,7 @@ function Events.Create(fields, id)
         record.et[event.id] = fields.tq
     end
     local key = ns.playerGUID .. "/" .. event.id
-    SignUpOrganizer(record, key, event.at)
+    SignUpOrganizer(record, key, event.at, record.et and record.et[event.id])
     if event.wk then
         MakeNext(record, event, event.at)
     end

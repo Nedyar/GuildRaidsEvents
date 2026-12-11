@@ -41,10 +41,15 @@ local function TeamRank(event, guid)
 end
 
 -- The role for the event shown: the player's sign-up's, or the one picked
--- in the menu; else their default role (Roles.lua).
+-- in the menu; else the one they have in its team, or their default role
+-- (Roles.ForEvent).
 local Roles = ns.Roles
 local selectedRole
 local knownRole  -- the player's sign-up's role last shown: changed since (by a manager), it is picked
+
+local function RoleToSignUp()
+    return selectedRole or Roles.ForEvent(Events.Get(shownKey))
+end
 
 -- A note in a sign-up's tooltip, as lines of about NOTE_WIDTH pixels in
 -- the tooltip's font: words go on a line while they fit, and a word wider
@@ -333,10 +338,7 @@ local function CreateColumn(index)
     column.Background = column:CreateTexture(nil, "BACKGROUND")
     column.Background:SetAllPoints()
     column.Background:SetColorTexture(0, 0, 0, 0.25)
-    column.Header = column:CreateFontString(nil, "ARTWORK", "GameFontNormal")
-    column.Header:SetPoint("TOPLEFT", 6, -3)
-    column.Header:SetPoint("RIGHT", -6, 0)
-    column.Header:SetJustifyH("LEFT")
+    UI.ColumnHeader(column, index, 6, -3)
     -- Its names in a list that scrolls when they are more than it shows,
     -- as the event list (EventList.lua); the scroll bar only then.
     local scrollBox = CreateFrame("Frame", nil, column, "WowScrollBoxList")
@@ -364,7 +366,7 @@ local function SetOwnState(state)
         return
     end
     local note = strtrim(view.Note:GetText() or "")
-    States.SetMine(event.key, state, selectedRole or Roles.Default(), note, false)
+    States.SetMine(event.key, state, RoleToSignUp(), note, false)
 end
 
 -- The note of the player's own sign-up, changed from its name's menu: a
@@ -444,7 +446,7 @@ local function CreateControls()
     view.Role:SetupMenu(function(_, root)
         for role = Events.TANK, Events.DAMAGE do
             root:CreateRadio(UI.RoleName(role), function()
-                return (selectedRole or Roles.Default()) == role
+                return RoleToSignUp() == role
             end, function()
                 selectedRole = role
                 Roles.Remember(role)
@@ -633,7 +635,7 @@ function EventView.Refresh()
     end
     local manager = ns.Rights.MayIManage(event)
     local signUps = Events.SignUps(event)
-    view.Icon:SetTexture(UI.TYPE_ICONS[event.ty])
+    view.Icon:SetTexture(UI.EventIcon(event.ty, event.ii))
     view.Title:SetText(UI.EventTitle(event))
     view.When:SetText(L["%s  ·  %s  ·  by %s"]:format(UI.DateText(event.tm), UI.KindText(event),
         Events.MemberName(event.owner) or "?"))
@@ -666,8 +668,7 @@ function EventView.Refresh()
     local counts = Events.Counts(signUps)
     for role, column in ipairs(view.Columns) do
         local places = event.sl and event.sl[Events.ROLE_FIELD[role]]
-        column.Header:SetText(places and ("%s %d/%d"):format(UI.RolesName(role), counts[role], places)
-            or ("%s %d"):format(UI.RolesName(role), counts[role]))
+        column.Header:SetText(UI.ColumnHeaderText(role, places and ("%d/%d"):format(counts[role], places) or counts[role]))
         local elements = {}
         for _, signUp in ipairs(byRole[role]) do
             elements[#elements + 1] = { signUp = signUp }

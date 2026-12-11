@@ -46,7 +46,7 @@ local function TakeCreatorStatus(key, event, status)
         return
     elseif event.owner == ns.playerGUID then
         local mine = Events.Mine(event)
-        States.SetMine(key, state, mine and mine.ro or ns.Roles.Default(), mine and mine.no, true)
+        States.SetMine(key, state, mine and mine.ro or ns.Roles.ForEvent(event), mine and mine.no, true)
     elseif States.StatusOf(state) then
         Events.SetStatus(key, event.owner, States.StatusOf(state))
     end
